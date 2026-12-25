@@ -1,0 +1,20 @@
+{
+  "name": "msa-yodha",
+  "version": "1.0.0",
+  "private": true,
+  "description": "A 3D browser fighting game for 2 to 6 players, online or against the CPU",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js",
+    "test": "node --test \"test/*.test.js\""
+  },
+  "dependencies": {
+    "postprocessing": "^6.39.6",
+    "three": "^0.188.0",
+    "ws": "^8.23.4"
+  }
+}

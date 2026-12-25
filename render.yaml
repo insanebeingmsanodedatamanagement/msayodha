@@ -1,0 +1,16 @@
+# Render (render.com): one small web service. Rooms live in memory, so keep it at one instance.
+services:
+  - type: web
+    name: msa-yodha
+    runtime: node
+    plan: free
+    region: singapore
+    buildCommand: npm install --omit=dev
+    startCommand: npm start
+    healthCheckPath: /health
+    numInstances: 1
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: IP_HEADER
+        value: x-forwarded-for

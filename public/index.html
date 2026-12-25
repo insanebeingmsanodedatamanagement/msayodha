@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<title>MSA Yodha</title>
+<meta name="author" content="Mohamed Sadiq Ahmed">
+<meta name="description" content="A 3D fighting game in your browser. Fight the CPU, or send friends a link and fight them.">
+<link rel="icon" href="icons/icon-192.png" type="image/png">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<meta name="apple-mobile-web-app-title" content="MSA Yodha">
+<link rel="manifest" href="app.webmanifest">
+<meta name="theme-color" content="#060a12">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="stylesheet" href="style.css">
+<script type="importmap">{"imports":{"three":"./lib/three/three.module.js","three/addons/":"./lib/addons/","postprocessing":"./lib/post/index.js"}}</script>
+</head>
+<body>
+<canvas id="c" aria-label="Fight view"></canvas>
+<div id="white"></div>
+<div id="bars" aria-hidden="true"><i></i><i></i></div>
+<div id="hud" hidden></div>
+<div id="callout" aria-live="polite"></div>
+<div id="line" aria-live="polite"></div>
+<div id="touch" hidden></div>
+<main id="ui"></main>
+<div id="load"><i></i><div><h1>MSA<br>Yodha</h1><div class="who" aria-hidden="true"></div><section><p role="status">Loading fighters</p><em>0</em></section><div class="meter"><b></b></div><q></q><small class="by">Created by Mohamed Sadiq Ahmed</small></div></div>
+<button id="gate" hidden><svg viewBox="0 0 120 120" width="120" height="120" aria-hidden="true"><g class="ph"><rect x="38" y="16" width="44" height="88" rx="8"/><path d="M54 95h12"/></g></svg><b></b><span></span></button>
+<div id="welcome" role="dialog" aria-modal="true" aria-labelledby="wt" hidden>
+<form>
+<h2 id="wt">Before you fight</h2>
+<ul>
+<li><b>Win</b> Empty their health bar to win the round.</li>
+<li><b>Fight</b> Hit, kick, block, use powers. A full meter gives you your ultimate.</li>
+<li><b>Be fair</b> No cheating. No rude names.</li>
+<li><b>Flashing lights</b> Bright flashes and lightning. Don’t play if those can make you ill.</li>
+<li><b>Your data</b> No account, ads or tracking. Your name is saved on this device. Online, players in your room see it.</li>
+</ul>
+<p class="links"><button type="button" data-l="rules">Read the rules</button><button type="button" data-l="privacy">Read the privacy policy</button></p>
+<p class="agree">By tapping I accept, you agree to the rules and the privacy policy. You’re also saying you’re 18 or older, or that a parent or guardian said yes.</p>
+<button class="go">I accept</button>
+<p class="by">Created by Mohamed Sadiq Ahmed</p>
+</form>
+</div>
+<noscript>MSA Yodha needs JavaScript to run.</noscript>
+<script src="js/load.js"></script>
+<script src="js/welcome.js"></script>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>
