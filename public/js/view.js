@@ -65,6 +65,9 @@ const HANDS = { 1: 'r', 2: 'l', 3: 'rl', f: 'r', b: 'rl', d: 'r', a: 'rl', X: 'r
 // The names of every fighter's armed strikes, for the streak a weapon leaves.
 const CUT = new RegExp(`^(${Object.keys(CHARS).join('|')})[123bX]$`);
 
+// The levels Auto can choose, softest first: [level, sharpness]. Between two levels it's better to keep the shadows and soften the picture a little.
+const STEPS = [[0, 0.7], [0, 1], [1, 0.55], [1, 0.7], [1, 1], [2, 0.7], [2, 1], [3, 1]], ROOM = 15.2;
+
 export class View {
   constructor(canvas, { delay = 0 } = {}) {
     this.canvas = canvas; this.delay = delay; this.ui = {}; this.main = this;
@@ -92,17 +95,20 @@ export class View {
     this.shakeK = 0; this.whiteK = 0; this.yaw = 0.5; this.cp = V3(0, 2, 8); this.cl = V3(0, 1, 0); this.mode = 'menu'; this.me = null;
     this.res = 1; this.fov = 38; this.slow = 0; this.ft = [];
     const saved = localStorage.getItem('ll-quality') ?? 'auto'; this.auto = saved === 'auto';
-    this.setTier(this.auto ? this.guess() : +saved);
+    if (this.auto) this.start(); else this.setTier(+saved);
     this.calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
   }
 
-  setQuality(q) { localStorage.setItem('ll-quality', q); this.auto = q === 'auto'; this.res = 1; this.setTier(this.auto ? this.guess() : +q); }
-  // Built-in graphics start on medium, real graphics cards on ultra. measure() then finds the best this device can really hold, and watch() eases off if a fight gets heavy.
-  guess() {
-    const gl = this.r.getContext(), e = gl.getExtension('WEBGL_debug_renderer_info'), n = e ? String(gl.getParameter(e.UNMASKED_RENDERER_WEBGL)) : '';
-    if (/SwiftShader|Basic Render|llvmpipe/i.test(n)) { this.noGpu = true; return 0; }
-    return /NVIDIA|GeForce|RTX|Radeon (RX|Pro)|Arc|Apple M/i.test(n) ? 3 : 1;
+  setQuality(q) { localStorage.setItem('ll-quality', q); this.auto = q === 'auto'; if (this.auto) { this.falls = {}; this.looks = 0; this.start(); } else { this.res = 1; this.setTier(+q); } }
+  // Automatic graphics. The best level this device held last time is remembered; the first time, the chip's name gives a starting point. measure() then times real frames.
+  start() {
+    const gl = this.r.getContext(), e = gl.getExtension('WEBGL_debug_renderer_info'), n = this.chip = e ? String(gl.getParameter(e.UNMASKED_RENDERER_WEBGL)) : '';
+    this.top = STEPS.length - (matchMedia('(pointer:coarse)').matches && matchMedia('(hover:none)').matches ? 2 : 1); this.falls = {}; this.noGpu = /SwiftShader|Basic Render|llvmpipe/i.test(n);
+    let s = null; try { s = JSON.parse(localStorage.getItem('ll-auto')); } catch { /* not ours */ }
+    const first = this.noGpu ? 0 : /NVIDIA|GeForce|RTX|Radeon (RX|Pro)|Arc|Apple M/i.test(n) ? 7 : /Adreno.*\b[78]\d\d|Immortalis|Mali-G(7[1-9]|[67]\d\d)|Apple GPU|Xclipse/i.test(n) ? 6 : /Adreno.*\b[345]\d\d|Mali-(4|T|G[35]\d\b)|PowerVR/i.test(n) || navigator.deviceMemory <= 2 ? 1 : 4;
+    this.go(Math.min(this.top, s?.chip === n && STEPS[s.step] ? s.step : first), false);
   }
+  go(i, keep = true) { this.step = i; const [t, r] = STEPS[i]; this.res = r; if (t === this.tier) this.key = ''; else this.setTier(t); if (keep) localStorage.setItem('ll-auto', JSON.stringify({ chip: this.chip, step: i })); }
   setTier(t) {
     this.tier = t; uFine.value = t >= 2 ? 1 : 0; this.stage.quality(t); this.aa.enabled = t >= 3; this.fx.enabled = t < 3; /* whichever runs last is the one that reaches the screen */ this.aa.renderToScreen = t >= 3; this.fx.renderToScreen = t < 3; this.abPass.enabled = false; this.ao.enabled = t >= 3; this.dof.enabled = false; this.key = '';
   }
@@ -111,15 +117,33 @@ export class View {
     if (key === this.key || !w) return;
     this.key = key; this.r.setPixelRatio(pr); this.comp.setSize(w, h, false); this.cam.aspect = w / h;
   }
-  // Step quality down if frames are slow, so it stays smooth on weaker machines.
+  // What one picture costs right now, in ms, waiting for the graphics chip to finish it. Nothing in the fight moves on.
+  cost(n = 3) {
+    const gl = this.r.getContext(), px = new Uint8Array(4); this.resize(); let best = 99;
+    for (let i = 0; i < n + 1; i++) { const t = performance.now(); this.comp.render(0.001); this.r.setRenderTarget(null); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); if (i) best = Math.min(best, performance.now() - t); }
+    return best;
+  }
+  // Keeps an eye on the real frames. Eases off when the graphics are what's slow, and comes back up when there's room again.
   watch(ms) {
-    if (!this.auto || document.hidden || this.paused || ms > 400) return;
+    if (!this.auto || this.noGpu || document.hidden || this.paused || ms > 400) return;
     // Eighty frames, or a second and a half: a machine that is struggling can't wait for eighty.
     this.ft.push(ms); this.ftT = (this.ftT ?? 0) + ms; const n = this.ft.length; if (n < 80 && (this.ftT < 1500 || n < 12)) return;
-    const keep = Math.ceil(n * 0.92), jerky = this.ft.filter(m => m > 24).length > n / 10, avg = this.ft.sort((a, b) => a - b).slice(0, keep).reduce((a, b) => a + b) / keep; this.ft = []; this.ftT = 0;
+    const keep = Math.ceil(n * 0.92), jerky = this.ft.filter(m => m > 24).length > n / 8, avg = this.ft.sort((a, b) => a - b).slice(0, keep).reduce((a, b) => a + b) / keep; this.ft = []; this.ftT = 0;
     if (this.seen = (this.seen ?? 0) + 1, this.seen < 2) return;
-    if (this.mode === 'menu' && !jerky && avg < 17.5 && (this.looks ??= 0) < 4 && (this.tier < 3 || this.res < 1)) { this.looks++; this.measure(true); return; }
-    if (avg > 19.5 || jerky) { /* A softer picture only helps a slow graphics chip. When it's the processor that is behind, take things away instead. */ if (avg < 27 && this.res > 0.65 && this.work < 10) this.res -= 0.2; else if (this.tier > 0) { this.res = 1; this.setTier(this.tier - 1); } }
+    if (this.mode !== this.was) { this.was = this.mode; this.bad = 0; if (this.mode === 'menu') this.looks = Math.min(this.looks ?? 0, 2); return; }
+    if (avg > 19.5 || jerky) {
+      // One stutter means nothing: something else on the device may have woken up. Two in a row, or a really slow stretch, does.
+      if (++this.bad < 2 && avg < 28) return; this.bad = 0; this.fine = 0; if (!this.step) return;
+      // Battery savers hold every page at 30 frames a second, however strong the device is. If a picture is quick to draw, a plainer one won't help.
+      const c = this.cost(); if (c < 10 && this.work < 10) { this.held = true; return; }
+      this.falls[this.step] = (this.falls[this.step] ?? 0) + 1; let to = this.step - (avg > 30 ? 2 : 1);
+      if (this.work > 10) while (to > 0 && STEPS[to][0] === this.tier) to--; /* the processor is behind: a softer picture alone won't help it */
+      this.go(Math.max(0, to)); return;
+    }
+    this.bad = 0; this.fine = (this.fine ?? 0) + 1; if (this.step >= this.top || (this.falls[this.step + 1] ?? 0) > 1) return;
+    if (this.mode === 'menu') { if ((this.looks ??= 0) < 5) { this.looks++; this.measure(true); } }
+    // In a match, only while nobody is fighting, and only back to what already worked.
+    else if (this.fine > 3 && this.falls[this.step + 1] && (this.koId !== null || this.intro) && this.cost() < 11) { this.fine = 0; this.go(this.step + 1); }
   }
 
   // Draw everything once behind the loading screen, so nothing has to be built in the middle of a fight.
@@ -134,17 +158,15 @@ export class View {
     for (const f of this.fighters.values()) f.fadeGhosts(9);
     this.abK = 0; this.vfx.clear(); this.vfx.cool(); this.set.close(); this.measure();
   }
-  // Time real frames, waiting for the graphics chip to finish each one, and pick the best looking level that leaves room to spare. Nobody should have to open the settings for this.
-  // again: a second look from the menu. Many graphics chips are still half asleep while the page loads, and read slower than they are.
+  // Find the best looking level that leaves room to spare. Nobody should have to open the settings for this.
+  // again: another look from the menu. Many graphics chips are still half asleep while the page loads, and read slower than they are.
   measure(again) {
-    if (!this.auto || this.noGpu) return; const gl = this.r.getContext(), px = new Uint8Array(4), top = matchMedia('(pointer:coarse)').matches && matchMedia('(hover:none)').matches ? 2 : 3; let n = 0; if (!again) for (const f of this.fighters.values()) f.root.visible = n++ < 3;
-    const one = () => { const t = performance.now(); this.frame(0.016); this.r.setRenderTarget(null); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); return performance.now() - t; }, time = () => { one(); one(); let best = 99; for (let i = 0; i < 5; i++) best = Math.min(best, one()); return best; };
-    const began = performance.now(), late = () => performance.now() - began > (again ? 700 : 2500); let ms = time(); (this.timed ??= []).push([this.tier, ms]);
-    while (again && ms < 11 && this.res < 1 && !late()) { this.res = Math.min(1, this.res + 0.2); ms = time(); }
-    while (ms < 6.5 && this.tier < top && !late()) { this.setTier(this.tier + 1); ms = time(); this.timed.push([this.tier, ms]); }
-    if (again) return;
-    while (ms > 14 && this.tier > 0) { if (this.res > 0.7) this.res -= 0.2; else { this.res = 1; this.setTier(this.tier - 1); } ms = time(); this.timed.push([this.tier, ms]); if (late() && this.tier < 2) break; }
-    for (const f of this.fighters.values()) f.root.visible = true;
+    if (!this.auto || this.noGpu) return; let n = 0; if (!again) for (const f of this.fighters.values()) f.root.visible = n++ < 3;
+    const began = performance.now(), late = () => performance.now() - began > (again ? 500 : 2500), from = this.step, take = () => { const c = this.cost(again ? 3 : 4); (this.timed ??= []).push([this.step, c]); return c; }; let ms = take();
+    // Up while there's room. The next level is tried for real, and dropped again if it's too much.
+    while (ms < ROOM * 0.8 && this.step < this.top && (this.falls[this.step + 1] ?? 0) < 2 && !late()) { this.go(this.step + 1, false); ms = take(); if (ms > ROOM) { this.go(this.step - 1, false); break; } }
+    if (!again) while (ms > ROOM && this.step > 0) { this.go(this.step - (ms > ROOM * 2 ? 2 : 1) < 0 ? 0 : this.step - (ms > ROOM * 2 ? 2 : 1), false); ms = take(); if (late() && this.step < 3) break; }
+    if (!again) for (const f of this.fighters.values()) f.root.visible = true; if (again || this.step !== from) this.go(this.step);
   }
 
   // Put one of the loose drones somewhere for this frame.

@@ -1,6 +1,6 @@
 // The first screen anyone sees: simple rules and the privacy note. Loads before the game so it works at once.
 (() => {
-  const VERSION = '2', box = document.getElementById('welcome'), form = box.querySelector('form');
+  const VERSION = '3', box = document.getElementById('welcome'), form = box.querySelector('form');
   const read = () => { try { return localStorage.getItem('ll-ok'); } catch { return null; } };
   // Opens the full text over whatever is on screen. If it can't, goes to the page itself.
   let page; const text = () => page ??= fetch('privacy.html').then(r => { if (!r.ok) throw 0; return r.text(); }).catch(e => { page = null; throw e; });

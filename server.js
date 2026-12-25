@@ -8,6 +8,7 @@ import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { Room, DT } from './shared/room.js';
+import { ratings } from './ratings.js';
 
 const lanIp = () => {
   const all = Object.entries(os.networkInterfaces()).filter(([n]) => !/vEthernet|VirtualBox|VMware|WSL|Loopback|Tailscale/i.test(n)).flatMap(([, a]) => a).filter(a => a.family === 'IPv4' && !a.internal && !a.address.startsWith('169.254.'));
@@ -101,17 +102,28 @@ async function serve(req, res) {
   }
 }
 
-export function start(port = 0) {
+export function start(port = 0, { ratingsFile = path.join(ROOT, 'data/ratings.json') } = {}) {
+  const votes = ratings({ file: ratingsFile });
   const rooms = new Map(); // code -> { room, socks: Map<playerId, ws>, emptyAt }
-  const server = http.createServer({ requestTimeout: 30_000, headersTimeout: 10_000, maxHeaderSize: 8192 }, serve);
+  const server = http.createServer({ requestTimeout: 30_000, headersTimeout: 10_000, maxHeaderSize: 8192 }, (req, res) => req.url.startsWith('/api/') ? api(req, res).catch(() => { if (res.headersSent) res.destroy(); else res.writeHead(500).end(); }) : serve(req, res));
   // What each address has done in the last minute.
   const seen = new Map(), book = ip => { let b = seen.get(ip); if (!b) seen.set(ip, b = { sockets: 0, create: 0, miss: 0, at: Date.now() }); if (Date.now() - b.at > MINUTE) { b.create = b.miss = 0; b.at = Date.now(); } return b; };
   // null when a proxy hides who it is: better no limit than one limit shared by everybody.
   const who = req => { const h = IP_HEADER && req.headers[IP_HEADER]; if (h) return String(h).split(',')[0].trim().slice(0, 64); return IP_HEADER || req.headers['x-forwarded-for'] ? null : req.socket.remoteAddress; };
+  // Another website must not be able to open connections, or rate, through a visitor's browser.
+  const ours = (origin, req) => { if (!origin || ORIGINS.has(origin)) return true; try { return new URL(origin).host === req.headers.host; } catch { return false; } };
+  // How many are here and the stars: GET /api/live?i=<random id>. Rating: POST /api/rate {id, stars}.
+  async function api(req, res) {
+    for (const [k, v] of Object.entries(await safety(req))) res.setHeader(k, v); const { origin } = req.headers, u = new URL(req.url, 'http://x');
+    if (origin && ORIGINS.has(origin)) { res.setHeader('access-control-allow-origin', origin); res.setHeader('cross-origin-resource-policy', 'cross-origin'); } res.setHeader('vary', 'origin'); res.setHeader('cache-control', 'no-store');
+    const say = (code, m = {}) => res.writeHead(code, { 'content-type': 'application/json' }).end(JSON.stringify(m)); if (!ours(origin, req)) return say(403);
+    if (u.pathname === '/api/live' && req.method === 'GET') return say(200, await votes.live(u.searchParams.get('i'), who(req)));
+    if (u.pathname !== '/api/rate' || req.method !== 'POST') return say(404);
+    let s = '', m = null; for await (const c of req) if ((s += c).length > 300) { say(413); req.destroy(); return; } try { m = JSON.parse(s); } catch { /* rubbish */ }
+    const code = await votes.rate(m?.id, m?.stars, who(req)); say(code, code === 200 ? await votes.live(null) : {});
+  }
   const allowed = ({ origin, req }, done) => {
-    // Another website must not be able to open connections through a visitor's browser.
-    let ok = !origin || ORIGINS.has(origin); if (!ok) try { ok = new URL(origin).host === req.headers.host; } catch { /* not an address */ }
-    if (!ok) return done(false, 403, 'Forbidden');
+    if (!ours(origin, req)) return done(false, 403, 'Forbidden');
     const ip = who(req); if (wss.clients.size >= MAX_CLIENTS || ip && book(ip).sockets >= PER_IP.sockets) return done(false, 429, 'Too many connections');
     done(true);
   };
@@ -235,7 +247,7 @@ export function start(port = 0) {
   return new Promise((ok, no) => {
     server.once('error', no);
     server.listen(port, () => ok({
-      port: server.address().port, rooms,
+      port: server.address().port, rooms, votes,
       stop() { [loop, refill, listen, beat].forEach(clearInterval); for (const ws of wss.clients) ws.terminate(); wss.close(); server.close(); },
     }));
   });
@@ -243,8 +255,9 @@ export function start(port = 0) {
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   // Hosts stop a server politely before an update; say goodbye so players reconnect to the new one.
-  const { port, stop } = await start(Number(process.env.PORT) || 3000);
+  const { port, stop, votes } = await start(Number(process.env.PORT) || 3000);
   for (const s of ['SIGTERM', 'SIGINT']) process.once(s, () => { stop(); setTimeout(() => process.exit(0), 300); });
   console.log(`MSA Yodha is running\n  On this computer:  http://localhost:${port}`);
+  if (!votes.lasting && process.env.RENDER) console.log('  Star ratings are switched off: to keep them, set SUPABASE_URL and SUPABASE_KEY (see README.md).');
   for (const a of Object.values(os.networkInterfaces()).flat()) if (a.family === 'IPv4' && !a.internal) console.log(`  On the same Wi-Fi: http://${a.address}:${port}`);
 }

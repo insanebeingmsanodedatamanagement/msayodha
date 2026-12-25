@@ -110,6 +110,19 @@ Windows often runs the browser on the weaker chip. Settings > System > Display >
 
 Keys 1 to 6, or the speech bubble button (next to pause, in the room, and on the results). Six short moves with words and a sound, for players only. They stop as soon as you move or get hit, can be sent every 1.5 seconds, and never change the fight. Settings can hide other people’s. The list is `EMOTES` in `shared/room.js`, the moves are the `em_` clips in `public/js/clips.js`.
 
+## Ratings and who's online
+
+The main screen shows how many people have the game open (each open game says hello every 30 seconds) and the average star rating. Both are real counts. One device has one rating, which it can change.
+
+On your own computer the ratings go in `data/ratings.json`. Free hosting wipes its files at every restart, so online they need a small database. Make a project at supabase.com, run this in its SQL editor:
+
+```sql
+create table ratings (id text primary key, stars smallint not null check (stars between 1 and 5), at timestamptz not null default now());
+alter table ratings enable row level security;
+```
+
+Then give the server `SUPABASE_URL` (the project address) and `SUPABASE_KEY` (the secret key). The secret key belongs only in the host's settings, never in these files.
+
 ## How bodies move
 
 `public/js/ragdoll.js` takes over when someone is knocked off their feet: joints, weight, floor and barrier, then it eases back into the get-up animation. Fists and feet are steered onto what they hit (`land` in `fighter.js`). Both are only for show; `shared/fight.js` still decides every hit, so online play stays fair.

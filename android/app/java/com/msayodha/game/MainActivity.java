@@ -68,7 +68,7 @@ public class MainActivity extends Activity {
     private class Files extends WebViewClient {
         @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
             Uri u = r.getUrl();
-            if (!HOST.equals(u.getHost())) return "https".equals(u.getScheme()) || "http".equals(u.getScheme()) ? none(403, "Blocked") : null;
+            if (!HOST.equals(u.getHost())) return "https".equals(u.getScheme()) && !getString(R.string.server).isEmpty() && getString(R.string.server).equals(u.getHost()) ? null : "https".equals(u.getScheme()) || "http".equals(u.getScheme()) ? none(403, "Blocked") : null;
             return file(u.getPath(), r.getRequestHeaders());
         }
         // Links to other sites open in the phone's browser, never inside the game.

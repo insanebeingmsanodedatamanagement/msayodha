@@ -4,3 +4,4 @@ android/*.apk
 *.jks
 password.txt
 .env
+data/

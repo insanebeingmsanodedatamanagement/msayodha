@@ -520,3 +520,13 @@ body:has(#touch:not([hidden])){--free-l:calc(max(16px,env(safe-area-inset-left))
 @media (max-width:1150px),(max-height:620px){.statbtn{display:block}.start .statbtn{padding:6px 12px;font-size:17px;text-align:center}.showcase .statbtn{justify-self:end;padding:7px 12px;font-size:17px;white-space:nowrap}}
 @media (max-height:620px) and (min-aspect-ratio:1/1){.start{gap:5px}dialog.stat{width:min(720px,94vw)}.fbody{grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:20px;align-items:start}.fname .tool{width:48px;height:40px}.fname b{font-size:30px}.fbody .stats{padding-top:4px}}
 @media (max-height:350px){.fstats{gap:5px}.fbody dt{font-size:17px}.fbody dd{font-size:15px;margin-bottom:3px}}
+/* The main screen: who's online, the stars, and the beta tag. */
+.pulse{display:flex;align-items:center;gap:14px;margin-left:10px;font-size:18px;white-space:nowrap}.pulse[hidden]{display:none}.pulse .on{display:flex;align-items:center;gap:7px;font-weight:700;font-variant-numeric:tabular-nums}.pulse .on i{width:9px;height:9px;border-radius:50%;background:#4be08a;box-shadow:0 0 10px #4be08a}
+.pulse .rate{display:flex;align-items:center;gap:5px;min-height:40px;padding:4px 11px;font-size:18px;box-shadow:inset 0 0 0 1.5px var(--line)}.pulse .rate u{text-decoration:none;color:#ffc94d;font-size:20px;line-height:1}.pulse .rate small{color:var(--dim);font-size:16px}.pulse .rate.ask{box-shadow:inset 0 0 0 1.5px rgba(255,201,77,.65)}
+.logo sup{display:inline-block;font:700 clamp(13px,.2em,24px)/1 "Barlow Condensed",sans-serif;letter-spacing:.06em;color:#0a101b;background:var(--lamp);padding:.22em .5em;margin-left:.5em;vertical-align:top;position:relative;top:.3em}
+.stars{display:flex;justify-content:center;gap:4px}.stars button{width:clamp(48px,14vw,68px);height:60px;padding:0;font-size:48px;line-height:1;background:none;color:rgba(190,212,245,.28);transition:transform .12s,color .12s}.stars button.lit{color:#ffc94d;text-shadow:0 0 18px rgba(255,190,60,.45)}.stars button:hover{transform:scale(1.12)}
+.ratebox .total{text-align:center;margin:8px 0 0;font-weight:700;font-size:22px}.ratebox .note{text-align:center;margin-top:8px;font-size:17px}
+@media (max-width:700px) and (max-height:480px){.pulse{gap:9px;margin-left:0;font-size:16px}.pulse .rate{padding:3px 8px;font-size:16px}}
+@media (max-width:620px) and (max-aspect-ratio:1/1){.home .bar{flex-wrap:wrap}.pulse{order:3;margin-left:0}}
+.tagbtn{min-width:0}.home .tagbtn b{max-width:240px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@media (max-width:760px){.home .tagbtn b{max-width:126px}}

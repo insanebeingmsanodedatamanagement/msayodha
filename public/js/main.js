@@ -218,7 +218,7 @@ function settings() {
     for (const b of body.querySelectorAll('button')) if (g && b.textContent === key && b.parentElement.getAttribute('aria-label') === g) b.focus();
   };
   draw();
-  modal('Settings', 'modal', body, h('p.note', {}, 'Auto picks the best look that still runs smoothly. If a fight feels slow, try Low.'), h('div.legal', {}, h('button', { onclick: () => window.legal('rules') }, 'Rules'), h('button', { onclick: () => window.legal('privacy') }, 'Privacy'), wipe()), maker()).addEventListener('close', () => { const t = ui.querySelector('.tools'); t?.replaceWith(tools()); });
+  modal('Settings', 'modal', body, h('p.note', {}, `Auto tests this device and picks the best look that still runs smoothly${view.auto ? `. Right now: ${['Low', 'Medium', 'High', 'Ultra'][view.tier]}` : ''}.`), h('div.legal', {}, h('button', { onclick: () => window.legal('rules') }, 'Rules'), h('button', { onclick: () => window.legal('privacy') }, 'Privacy'), wipe()), maker()).addEventListener('close', () => { const t = ui.querySelector('.tools'); t?.replaceWith(tools()); });
 }
 // Asks for a name, then carries on.
 function askName(then) {
@@ -292,7 +292,7 @@ addEventListener('appinstalled', () => { ask = null; note('Installed. Open MSA Y
 async function install() {
   if (ask) { const a = ask; ask = null; a.prompt(); await a.userChoice.catch(() => {}); return redraw(() => home(home.code)); }
   const ios = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-  modal('Install the app', 'modal', h('div', {}, h('p', {}, ios ? 'In Safari, tap Share, then Add to Home Screen.' : PHONE ? 'Open the browser menu (the three dots), then tap Install app or Add to Home screen.' : 'In Chrome or Edge, click the install icon at the right end of the address bar.'), h('p', {}, 'It gets its own icon and fills the screen. Fights against the CPU and Practice work without internet.')));
+  modal('Install the app', 'modal', h('div', {}, h('p', {}, ios ? 'In Safari, tap Share, then Add to Home Screen.' : PHONE ? 'Open the browser menu (the three dots), then tap Install app or Add to Home screen.' : 'In Chrome or Edge, click the install icon at the right end of the address bar.'), h('p', {}, h('b', {}, 'No install option?'), ' Private and Incognito windows can’t install apps, and neither can the browser inside Instagram or WhatsApp. Open this page in a normal window.'), h('p', {}, 'It gets its own icon and fills the screen. Fights against the CPU and Practice work without internet.')));
 }
 // Keep a copy of the game on the device. A newer version swaps in the next time you're on the front page.
 function keepOffline() {
@@ -323,14 +323,39 @@ function openStats(k) {
 }
 const statBtn = () => h('button.alt.statbtn', { 'data-k': 'stats', onclick: () => openStats(store.char) }, 'Fighter stats');
 
+/* ---------- who's here, and the stars ---------- */
+const rnd = () => [...crypto.getRandomValues(new Uint8Array(12))].map(b => b.toString(16).padStart(2, '0')).join(''), HERE = rnd();
+let live = null;
+async function api(url, o) { const r = await fetch(SITE + url, { cache: 'no-store', ...o }); if (!r.ok) throw new Error(String(r.status)); live = await r.json(); pulse(); }
+// Says hello twice a minute while the game is on screen. No internet: the numbers simply go away.
+async function hello() { if (document.hidden || !SITE) return; try { await api(`/api/live?i=${HERE}`); } catch { live = null; pulse(); } }
+setInterval(hello, 30000); addEventListener('visibilitychange', hello); addEventListener('online', hello); hello();
+const many = (n, a, b) => `${n.toLocaleString('en')} ${n === 1 ? a : b}`, myStars = () => +(localStorage.getItem('ll-stars') ?? 0);
+function pulse() {
+  const box = ui.querySelector('.pulse'); if (!box) return; const at = document.activeElement?.closest('.pulse'), s = live?.stars; box.hidden = !live; if (!live) return;
+  box.replaceChildren(h('span.on', {}, h('i'), many(live.on, 'online', 'online')), !s ? null : h('button.rate', { class: 'rate' + (myStars() ? '' : ' ask'), 'aria-label': s?.n ? `Rated ${s.avg} out of 5 by ${many(s.n, 'player', 'players')}. Rate the game` : 'Rate the game', onclick: rateIt }, h('u', { 'aria-hidden': 'true' }, '★'), ...(s?.n ? [h('b', {}, s.avg.toFixed(1)), h('small', {}, `(${s.n.toLocaleString('en')})`)] : [h('b', {}, 'Rate')])) ?? ''); if (at) box.querySelector('button')?.focus();
+}
+function rateIt() {
+  sfx('tick'); const row = h('div.stars', { role: 'group', 'aria-label': 'Your rating' }), total = h('p.total'), note = h('p.note', { role: 'status' }, 'This is a beta, a test version. Your stars help make it better.'); let busy = false;
+  const draw = n => { [...row.children].forEach((b, i) => { b.classList.toggle('lit', i < n); b.setAttribute('aria-pressed', i + 1 === n); }); const s = live?.stars; total.textContent = s?.n ? `${s.avg.toFixed(1)} out of 5 from ${many(s.n, 'player', 'players')}` : 'No ratings yet. Be the first!'; };
+  const give = async n => {
+    if (busy) return; busy = true; draw(n); note.textContent = 'Saving…'; let id = localStorage.getItem('ll-rater'); if (!id) localStorage.setItem('ll-rater', id = rnd());
+    try { await api('/api/rate', { method: 'POST', body: JSON.stringify({ id, stars: n }) }); localStorage.setItem('ll-stars', n); sfx('pick'); note.textContent = 'Thank you! You can change your stars any time.'; pulse(); }
+    catch (e) { note.textContent = e.message === '429' ? 'Too many ratings from here. Try again later.' : 'That didn’t save. Check your internet and try again.'; }
+    busy = false; draw(myStars());
+  };
+  for (let n = 1; n <= 5; n++) row.append(h('button', { 'aria-label': many(n, 'star', 'stars'), onclick: () => give(n) }, '★'));
+  draw(myStars()); modal('Rate the game', 'modal ratebox', row, total, note);
+}
+
 function home(code = '') {
   home.code = code; stageMenu([[0, store.char]], 0, false);
   show(h('div.home', {},
-    h('header.bar', {}, h('button.tagbtn', { 'data-k': 'name', 'aria-label': 'Change your name', onclick: () => askName() }, h('small', {}, 'Playing as'), h('b', {}, store.name || 'Set your name'), icon('edit')), tools()),
-    h('div.main', {}, h('h1.logo', {}, 'MSA ', h('br'), 'Yodha'), code ? h('p.lead', {}, `You’re invited to room ${code}.`) : null, err ? h('p.err', { role: 'alert' }, err) : null,
+    h('header.bar', {}, h('button.tagbtn', { 'data-k': 'name', 'aria-label': 'Change your name', onclick: () => askName() }, h('small', {}, 'Playing as'), h('b', {}, store.name || 'Set your name'), icon('edit')), h('div.pulse', { hidden: true }), tools()),
+    h('div.main', {}, h('h1.logo', {}, 'MSA ', h('br'), 'Yodha', h('sup', {}, 'Beta')), code ? h('p.lead', {}, `You’re invited to room ${code}.`) : null, err ? h('p.err', { role: 'alert' }, err) : null,
       h('nav.menu', { 'aria-label': 'Main menu' }, code ? item(`Join room ${code}`, 'Fight your friends', () => connect({ t: 'join', code }), true) : item('Fight the CPU', 'Up to five opponents', () => { err = ''; net = local(); }, true),
         item('Create a room', 'Get a code to share', () => connect({ t: 'create' })), code ? item('Fight the CPU', 'Play on your own', () => { err = ''; net = local(); }) : item('Join a room', 'Enter a friend’s code', askCode), item('Practice', 'Learn one move at a time', () => { err = ''; net = local(true); }), item('How to play', '', controls), item('Settings', '', settings), APP() ? null : item('Install the app', '', install)), maker()),
-    h('div.showcase', {}, about(store.char), statBtn(), h('div.flip', {}, tool('back', 'Previous fighter', () => step(-1)), h('span', {}, `${KEYS.indexOf(store.char) + 1} / ${KEYS.length}`), tool('next', 'Next fighter', () => step(1))))));
+    h('div.showcase', {}, about(store.char), statBtn(), h('div.flip', {}, tool('back', 'Previous fighter', () => step(-1)), h('span', {}, `${KEYS.indexOf(store.char) + 1} / ${KEYS.length}`), tool('next', 'Next fighter', () => step(1)))))); pulse();
 }
 
 /* ---------- pause ---------- */
