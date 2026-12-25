@@ -300,7 +300,10 @@ function keepOffline() {
   let had = !!navigator.serviceWorker.controller; navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' }).then(reg => {
     // A tab left open looks for a new version now and then, and whenever you come back to it. Never in the middle of a fight.
     const look = () => { if (screen === 'home' && !document.hidden) reg.update().catch(() => {}); }; setInterval(look, 60000); document.addEventListener('visibilitychange', look);
+    // This visit's arenas and music are kept for next time; an installed game keeps everything.
+    navigator.serviceWorker.ready.then(r => r.active?.postMessage(APP() ? { all: true } : { used: performance.getEntriesByType('resource').map(x => new URL(x.name)).filter(u => u.origin === location.origin).map(u => u.pathname) }));
   }).catch(() => {});
+  addEventListener('appinstalled', () => navigator.serviceWorker.ready.then(r => r.active?.postMessage({ all: true })));
   navigator.serviceWorker.addEventListener('controllerchange', () => { if (!had) { had = true; return; } fresh = true; if (screen === 'home' && !document.querySelector('dialog')) location.reload(); });
 }
 
@@ -333,7 +336,7 @@ setInterval(hello, 30000); addEventListener('visibilitychange', hello); addEvent
 const many = (n, a, b) => `${n.toLocaleString('en')} ${n === 1 ? a : b}`, myStars = () => +(localStorage.getItem('ll-stars') ?? 0);
 function pulse() {
   const box = ui.querySelector('.pulse'); if (!box) return; const at = document.activeElement?.closest('.pulse'), s = live?.stars; box.hidden = !live; if (!live) return;
-  box.replaceChildren(h('span.on', {}, h('i'), many(live.on, 'online', 'online')), !s ? null : h('button.rate', { class: 'rate' + (myStars() ? '' : ' ask'), 'aria-label': s?.n ? `Rated ${s.avg} out of 5 by ${many(s.n, 'player', 'players')}. Rate the game` : 'Rate the game', onclick: rateIt }, h('u', { 'aria-hidden': 'true' }, '★'), ...(s?.n ? [h('b', {}, s.avg.toFixed(1)), h('small', {}, `(${s.n.toLocaleString('en')})`)] : [h('b', {}, 'Rate')])) ?? ''); if (at) box.querySelector('button')?.focus();
+  box.replaceChildren(h('span.on', {}, h('i'), many(live.on, 'online', 'online'), live.full ? h('small', {}, 'Rooms full') : null), !s ? null : h('button.rate', { class: 'rate' + (myStars() ? '' : ' ask'), 'aria-label': s?.n ? `Rated ${s.avg} out of 5 by ${many(s.n, 'player', 'players')}. Rate the game` : 'Rate the game', onclick: rateIt }, h('u', { 'aria-hidden': 'true' }, '★'), ...(s?.n ? [h('b', {}, s.avg.toFixed(1)), h('small', {}, `(${s.n.toLocaleString('en')})`)] : [h('b', {}, 'Rate')])) ?? ''); if (at) box.querySelector('button')?.focus();
 }
 function rateIt() {
   sfx('tick'); const row = h('div.stars', { role: 'group', 'aria-label': 'Your rating' }), total = h('p.total'), note = h('p.note', { role: 'status' }, 'This is a beta, a test version. Your stars help make it better.'); let busy = false;
@@ -699,8 +702,8 @@ async function boot() {
   view.frame(0.016); to(1); doing.textContent = 'Ready'; clearInterval(tt);
   if (PHONE) { const L = $('#load'); L.classList.add('ready'); doing.textContent = 'Tap to start'; await new Promise(r => L.addEventListener('click', r, { once: true })); sfx('pick'); ready = true; await enter(); }
   $('#load').classList.add('done'); setTimeout(() => $('#load').remove(), 900); requestAnimationFrame(loop);
-  // Get the other arenas ready while nobody is fighting, so changing map is instant. Phones fetch only the one they need.
-  if (!PHONE) (async () => { for (const k of Object.keys(MAPS)) { await new Promise(r => setTimeout(r, 900)); while (screen === 'fight') await new Promise(r => setTimeout(r, 1000)); await view.stage.load(k).catch(() => {}); } })();
+  // An installed game on a computer gets the other arenas ready while nobody is fighting, so changing map is instant. Everyone else fetches only the one they need.
+  if (!PHONE && APP()) (async () => { for (const k of Object.keys(MAPS)) { await new Promise(r => setTimeout(r, 900)); while (screen === 'fight') await new Promise(r => setTimeout(r, 1000)); await view.stage.load(k).catch(() => {}); } })();
   setTimeout(keepOffline, 2500);
   window.game = { get view() { return view; }, get room() { return room; }, get net() { return net; }, get me() { return me; } };
 }

@@ -46,3 +46,13 @@ test('the online table is used when it’s set, and its failures never show made
   down = true; t.mock.method(console, 'error', () => {}); assert.equal(await r.rate(id(3), 1), 503); assert.deepEqual((await r.live(null)).stars, { n: 2, avg: 4 });
   assert.deepEqual(await ratings(o).live(id(1)), { on: 1 });
 });
+
+test('a full server says so, lets people back in, and never shuts out the CPU fights', async t => {
+  const { default: WebSocket } = await import('ws'); process.env.MAX_PLAYERS = '2'; t.after(() => { delete process.env.MAX_PLAYERS; });
+  const s = await start(0, { ratingsFile: await temp(t) }); t.after(() => s.stop());
+  const mk = async m => { const w = new WebSocket(`ws://localhost:${s.port}`); await new Promise(ok => w.on('open', ok)); const got = new Promise(ok => w.on('message', d => { const x = JSON.parse(d); if (x.t === 'joined' || x.t === 'err') ok(x); })); w.send(JSON.stringify(m)); return Object.assign(await got, { w }); };
+  const a = await mk({ t: 'create', name: 'A' }), b = await mk({ t: 'join', code: a.code, name: 'B' }); assert.equal(b.t, 'joined');
+  assert.match((await mk({ t: 'join', code: a.code, name: 'C' })).msg, /full right now/); assert.match((await mk({ t: 'create', name: 'D' })).msg, /fight the CPU/); assert.equal(s.rooms.size, 1);
+  assert.equal((await (await fetch(`http://localhost:${s.port}/api/live`)).json()).full, true);
+  b.w.terminate(); await new Promise(ok => setTimeout(ok, 100)); assert.equal((await mk({ t: 'join', code: a.code, token: b.token, name: 'B' })).id, b.id);
+});

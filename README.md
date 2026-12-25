@@ -110,6 +110,10 @@ Windows often runs the browser on the weaker chip. Settings > System > Display >
 
 Keys 1 to 6, or the speech bubble button (next to pause, in the room, and on the results). Six short moves with words and a sound, for players only. They stop as soon as you move or get hit, can be sent every 1.5 seconds, and never change the fight. Settings can hide other people’s. The list is `EMOTES` in `shared/room.js`, the moves are the `em_` clips in `public/js/clips.js`.
 
+## Limits on a small server
+
+`MAX_PLAYERS` is how many people may be in online rooms at once (16 on Render unless you set it, which suits its free plan; try 80 on Starter; 1000 elsewhere). When it's full, others are told so and can still fight the CPU. Fight news is compressed, a first visit downloads only what it uses, and files are only downloaded again when they really change.
+
 ## Ratings and who's online
 
 The main screen shows how many people have the game open (each open game says hello every 30 seconds) and the average star rating. Both are real counts. One device has one rating, which it can change.
