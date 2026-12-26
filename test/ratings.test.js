@@ -15,6 +15,7 @@ test('stars and people are counted truly, over the web', async t => {
   assert.deepEqual(await (await live(id(1))).json(), { on: 1, stars: { n: 0, avg: 0 } });
   await live(id(1)); assert.equal((await (await live(id(2))).json()).on, 2, 'the same visitor counts once');
   assert.equal((await (await live('<script>')).json()).on, 2);
+  await live(id(9)); await fetch(`${at}/api/bye?i=${id(9)}`, { method: 'POST' }); assert.equal((await (await live(id(2))).json()).on, 2, 'closing the game counts at once');
   assert.deepEqual((await (await rate({ id: id(1), stars: 5 })).json()).stars, { n: 1, avg: 5 });
   assert.deepEqual((await (await rate({ id: id(2), stars: 2 })).json()).stars, { n: 2, avg: 3.5 });
   assert.deepEqual((await (await rate({ id: id(2), stars: 4 })).json()).stars, { n: 2, avg: 4.5 }, 'rating again changes the old one');

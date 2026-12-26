@@ -327,12 +327,13 @@ function openStats(k) {
 const statBtn = () => h('button.alt.statbtn', { 'data-k': 'stats', onclick: () => openStats(store.char) }, 'Fighter stats');
 
 /* ---------- who's here, and the stars ---------- */
-const rnd = () => [...crypto.getRandomValues(new Uint8Array(12))].map(b => b.toString(16).padStart(2, '0')).join(''), HERE = rnd();
-let live = null;
+const rnd = () => [...crypto.getRandomValues(new Uint8Array(12))].map(b => b.toString(16).padStart(2, '0')).join(''), HERE = (() => { try { let i = sessionStorage.getItem('ll-here'); if (!i) sessionStorage.setItem('ll-here', i = rnd()); return i; } catch { return rnd(); } })(); // one number per tab, so a refresh isn't a second person
+let live = null, saidAt = 0;
 async function api(url, o) { const r = await fetch(SITE + url, { cache: 'no-store', ...o }); if (!r.ok) throw new Error(String(r.status)); live = await r.json(); pulse(); }
 // Says hello twice a minute while the game is on screen. No internet: the numbers simply go away.
-async function hello() { if (document.hidden || !SITE) return; try { await api(`/api/live?i=${HERE}`); } catch { live = null; pulse(); } }
+async function hello() { if (document.hidden || !SITE) return; saidAt = performance.now(); try { await api(`/api/live?i=${HERE}`); } catch { live = null; pulse(); } }
 setInterval(hello, 30000); addEventListener('visibilitychange', hello); addEventListener('online', hello); hello();
+addEventListener('pagehide', () => { if (SITE) navigator.sendBeacon?.(`${SITE}/api/bye?i=${HERE}`); }); addEventListener('pageshow', e => { if (e.persisted) hello(); });
 const many = (n, a, b) => `${n.toLocaleString('en')} ${n === 1 ? a : b}`, myStars = () => +(localStorage.getItem('ll-stars') ?? 0);
 function pulse() {
   const box = ui.querySelector('.pulse'); if (!box) return; const at = document.activeElement?.closest('.pulse'), s = live?.stars; box.hidden = !live; if (!live) return;
@@ -358,7 +359,7 @@ function home(code = '') {
     h('div.main', {}, h('h1.logo', {}, 'MSA ', h('br'), 'Yodha', h('sup', {}, 'Beta')), code ? h('p.lead', {}, `You’re invited to room ${code}.`) : null, err ? h('p.err', { role: 'alert' }, err) : null,
       h('nav.menu', { 'aria-label': 'Main menu' }, code ? item(`Join room ${code}`, 'Fight your friends', () => connect({ t: 'join', code }), true) : item('Fight the CPU', 'Up to five opponents', () => { err = ''; net = local(); }, true),
         item('Create a room', 'Get a code to share', () => connect({ t: 'create' })), code ? item('Fight the CPU', 'Play on your own', () => { err = ''; net = local(); }) : item('Join a room', 'Enter a friend’s code', askCode), item('Practice', 'Learn one move at a time', () => { err = ''; net = local(true); }), item('How to play', '', controls), item('Settings', '', settings), APP() ? null : item('Install the app', '', install)), maker()),
-    h('div.showcase', {}, about(store.char), statBtn(), h('div.flip', {}, tool('back', 'Previous fighter', () => step(-1)), h('span', {}, `${KEYS.indexOf(store.char) + 1} / ${KEYS.length}`), tool('next', 'Next fighter', () => step(1)))))); pulse();
+    h('div.showcase', {}, about(store.char), statBtn(), h('div.flip', {}, tool('back', 'Previous fighter', () => step(-1)), h('span', {}, `${KEYS.indexOf(store.char) + 1} / ${KEYS.length}`), tool('next', 'Next fighter', () => step(1)))))); pulse(); if (performance.now() - saidAt > 8000) hello();
 }
 
 /* ---------- pause ---------- */

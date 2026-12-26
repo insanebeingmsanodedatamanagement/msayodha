@@ -42,6 +42,8 @@ export function ratings({ file, url = process.env.SUPABASE_URL?.trim(), key = pr
       if (good(id) && (known || here.size < MAX_HERE && (!ip || [...here.values()].filter(h => h.ip === ip).length < PER_IP))) here.set(id, { at: now, ip });
       const job = fresh(now); if (!sum && job) await job; return { on: here.size, ...(sum ? { stars: sum } : {}) };
     },
+    // They closed it: stop counting them at once instead of waiting for the silence.
+    bye(id) { here.delete(id); },
     async rate(id, stars, ip, now = Date.now()) {
       if (none) return 503; if (!good(id) || !Number.isInteger(stars) || stars < 1 || stars > 5) return 400;
       tidy(now); if (ip) { const r = rated.get(ip) ?? { n: 0, at: now }; rated.set(ip, r); if (++r.n > RATES) return 429; }

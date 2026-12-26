@@ -128,6 +128,7 @@ export function start(port = 0, { ratingsFile = path.join(ROOT, 'data/ratings.js
     if (origin && ORIGINS.has(origin)) { res.setHeader('access-control-allow-origin', origin); res.setHeader('cross-origin-resource-policy', 'cross-origin'); } res.setHeader('vary', 'origin'); res.setHeader('cache-control', 'no-store');
     const say = (code, m = {}) => res.writeHead(code, { 'content-type': 'application/json' }).end(JSON.stringify(m)); if (!ours(origin, req)) return say(403);
     if (u.pathname === '/api/live' && req.method === 'GET') return say(200, { ...await votes.live(u.searchParams.get('i'), who(req)), ...(playing() >= maxPlayers() ? { full: true } : {}) });
+    if (u.pathname === '/api/bye' && req.method === 'POST') { votes.bye(u.searchParams.get('i')); req.resume(); return say(200); }
     if (u.pathname !== '/api/rate' || req.method !== 'POST') return say(404);
     let s = '', m = null; for await (const c of req) if ((s += c).length > 300) { say(413); req.destroy(); return; } try { m = JSON.parse(s); } catch { /* rubbish */ }
     const code = await votes.rate(m?.id, m?.stars, who(req)); say(code, code === 200 ? await votes.live(null) : {});
