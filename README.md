@@ -123,6 +123,7 @@ On your own computer the ratings go in `data/ratings.json`. Free hosting wipes i
 ```sql
 create table ratings (id text primary key, stars smallint not null check (stars between 1 and 5), at timestamptz not null default now());
 alter table ratings enable row level security;
+grant select, insert, update on public.ratings to service_role;
 ```
 
 Then give the server `SUPABASE_URL` (the project address) and `SUPABASE_KEY` (the secret key). The secret key belongs only in the host's settings, never in these files.
