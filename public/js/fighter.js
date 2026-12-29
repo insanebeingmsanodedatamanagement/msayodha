@@ -2,7 +2,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { clone as cloneRig } from 'three/addons/utils/SkeletonUtils.js';
-import { buildClips } from './clips.js';
 import { dress, armAttribute, armour, loadCloth } from './outfits.js';
 import { CHARS, MOVES, WEAPONS } from '../shared/fight.js';
 import { Ragdoll } from './ragdoll.js';
@@ -50,16 +49,22 @@ export function palette(list) {
 }
 
 let A = null;
+// Every move, worked out ahead of time by tools/bake.js.
+async function loadMoves(url) {
+  const r = await fetch(url); if (!r.ok) throw new Error(url); const b = await r.arrayBuffer(), n = new DataView(b).getUint32(0, true), { names, floats, bodies } = JSON.parse(new TextDecoder().decode(new Uint8Array(b, 4, n)));
+  const F = new Float32Array(b, 4 + n, floats), Q = Float32Array.from(new Int16Array(b, 4 + n + floats * 4), v => v / 32767), out = {};
+  for (const body in bodies) { out[body] = {}; for (const [name, secs, tracks] of bodies[body]) out[body][name] = new THREE.AnimationClip(name, secs, tracks.map(([i, t, tn, v, vn]) => { const turn = names[i].endsWith('.quaternion'); return new (turn ? THREE.QuaternionKeyframeTrack : THREE.VectorKeyframeTrack)(names[i], F.subarray(t, t + tn), (turn ? Q : F).subarray(v, v + vn)); })); }
+  return out;
+}
 export async function loadFighters(onProgress = () => {}) {
   if (A) return A;
   const L = new GLTFLoader();
   let done = 0;
-  const names = ['male', 'female', 'hair', 'anims1', 'anims2'];
-  const [male, female, hair, a1, a2] = await Promise.all([...names.map(n => L.loadAsync(`models/${n}.glb`).then(g => { onProgress(++done / names.length); return g; })), loadCloth()]);
+  const files = [...['male', 'female', 'hair'].map(n => L.loadAsync(`models/${n}.glb`)), loadMoves('models/moves.bin')];
+  const [male, female, hair, clips] = await Promise.all([...files.map(p => p.then(g => { onProgress(++done / files.length); return g; })), loadCloth()]);
   const hairs = {};
   for (const s of hair.scenes) s.traverse(o => { if (o.isSkinnedMesh) hairs[o.name] = o; });
-  const anims = [...a1.animations, ...a2.animations];
-  A = { body: { male: male.scene, female: female.scene }, hairs, clips: { male: buildClips(cloneRig(male.scene), anims, ['volt', 'titan', 'ronin', 'reaver', 'msa', 'baba']), female: buildClips(cloneRig(female.scene), anims, ['ember', 'shade', 'frost', 'hex', 'doll']) } };
+  A = { body: { male: male.scene, female: female.scene }, hairs, clips };
   return A;
 }
 
@@ -116,6 +121,9 @@ export class Fighter {
     if (char === 'msa') { this.drone = drone(this.color); this.drone.position.set(-0.6, 1.75, -0.2); this.root.add(this.drone); }
     if (char === 'doll') { this.key = windKey(); this.key.position.set(0, 1.27, -0.155); this.model.add(this.key); this.key.updateMatrixWorld(true); this.bones.spine_02.attach(this.key); }
     this.strips = strips(char); for (const t of this.strips) { this.bones[t.bone].worldToLocal(t.local = t.pin.clone()); this.root.add(t.mesh); }
+    // Meshes that follow the same bones the same way share one skeleton, so it's worked out and sent to the graphics chip once, not once for each.
+    { const S = this.body.skeleton, near = (a, b) => a.elements.every((x, i) => Math.abs(x - b.elements[i]) < 1e-5); this.model.traverse(o => { const s = o.isSkinnedMesh && o.skeleton; if (s && s !== S && s.bones.length === S.bones.length && s.bones.every((b, i) => b === S.bones[i] && near(s.boneInverses[i], S.boneInverses[i]))) o.skeleton = S; }); }
+    this.tiny = []; this.model.traverse(o => { if (o.name === 'Eyebrows' || o.name === 'Eyes' && char !== 'doll' && !look.eyes) this.tiny.push(o); });
     // Every piece of them shares one set of controls for coming apart in a defeat.
     this.ru = ruin(); this.solid = []; const done = new Map(); this.root.traverse(o => { if (!o.isMesh || o.isInstancedMesh) return; if (o.castShadow) this.solid.push(o); if (!o.material.isMeshStandardMaterial) return; if (!done.has(o.material)) done.set(o.material, ruinable(o.name === 'Eyes' ? o.material.clone() : o.material, this.ru)); o.material = done.get(o.material); });
     this.arm = 0; this.armed = false; this.clock = 0; this.lash = 0; this.rattle = 0; this.ja = new THREE.Vector3(1, 0, 0); this.js = [0, 1, 2, 3].map(() => ({ a: 0, v: 0 })); this.lp = new THREE.Vector3(); this.lv = new THREE.Vector3();
@@ -171,7 +179,7 @@ export class Fighter {
     if (this.pre) {
       const p = this.pre;
       if (f.st === 'atk' && f.mv === p.mv && f.seq !== this.seq) { this.seq = f.seq; this.st = 'atk'; this.pre = null; const w = this.wind; if (w) { w.left = MOVES[f.mv].at - f.t; this.cur.timeScale = w.left > 0.02 ? Math.max(0.15, (w.land - this.cur.time) / w.left) : w.after; } }
-      else if (p.age < 0.4 && (f.st === 'idle' || f.st === 'block' || f.st === 'duck')) { this.hipsTo = 0; this.root.position.set(f.x, f.y, f.z); this.root.rotation.y = f.yaw; return; }
+      else if (p.age < 0.7 && (f.st === 'idle' || f.st === 'block' || f.st === 'duck')) { this.hipsTo = 0; this.root.position.set(f.x, f.y, f.z); this.root.rotation.y = f.yaw; return; }
       else { this.pre = null; this.wind = null; this.seq = -1; this.name = ''; }
     }
     if (f.seq !== this.seq || f.st !== this.st) {
@@ -215,7 +223,11 @@ export class Fighter {
     this.root.rotation.y = f.yaw;
   }
 
+  // Not in the middle of things, in a crowd: their body moves every other picture. Where they stand is still exact every time.
   update(dt, real = dt) {
+    if (this.cheap !== this.wasCheap) { this.wasCheap = this.cheap; for (const o of this.tiny) o.visible = !this.cheap; }
+    if (this.cheap && (this.skip = !this.skip)) { this.owed = [dt, real]; return; }
+    if (this.owed) { dt += this.owed[0]; real += this.owed[1]; this.owed = null; }
     // A blow that lands stops both bodies dead for an instant.
     if (this.hold > 0) { this.hold -= real; dt *= 0.06; }
     if (this.rag) { this.rag.step(dt, this.row, this.st === 'ko'); this.rag.apply(); this.shine(real); this.dangle(real); return; }

@@ -1,6 +1,6 @@
 // Draws a match: interpolates snapshots, runs the camera, plays effects and cutscenes.
 import * as THREE from 'three';
-import { DepthOfFieldEffect, Effect, EffectAttribute, EffectComposer, RenderPass, EffectPass, BloomEffect, VignetteEffect, ToneMappingEffect, ToneMappingMode, SMAAEffect, HueSaturationEffect, ChromaticAberrationEffect, BrightnessContrastEffect } from 'postprocessing';
+import { DepthOfFieldEffect, Effect, EffectAttribute, EffectComposer, RenderPass, EffectPass, BloomEffect, VignetteEffect, ToneMappingEffect, ToneMappingMode, HueSaturationEffect, ChromaticAberrationEffect, BrightnessContrastEffect } from 'postprocessing';
 import { Stage } from './stage.js';
 import { Vfx } from './vfx.js';
 import { Fighter, palette } from './fighter.js';
@@ -10,6 +10,7 @@ import { sfx as play, voice, speak, hush, lineLength, scene, fetchVoice } from '
 import { LINES } from './lines.js';
 import { drone, wheel } from './weapons.js';
 import { carry, UPRIGHT } from '../shared/fight.js';
+import { Ahead, mine } from '../shared/ahead.js';
 import { entrance, LINE_AT, SPEAKS } from '../shared/room.js';
 import { uFine } from './outfits.js';
 import { CHARS, MOVES, LOST, pick } from '../shared/fight.js';
@@ -50,11 +51,11 @@ class Creases extends Effect {
       vec3 r = at(uv + vec2(texelSize.x, 0.)), l = at(uv - vec2(texelSize.x, 0.)), t = at(uv + vec2(0., texelSize.y)), b = at(uv - vec2(0., texelSize.y));
       vec3 dx = abs(r.z - p.z) < abs(l.z - p.z) ? r - p : p - l, dy = abs(t.z - p.z) < abs(b.z - p.z) ? t - p : p - b, n = normalize(cross(dx, dy));
       float s = 0., a = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715)))) * 6.2832, R = .34;
-      for (int i = 0; i < 14; i++) {
-        float k = (float(i) + .5) / 14., g = a + float(i) * 2.39996; vec2 u = uv + vec2(cos(g), sin(g)) * k * R / (-p.z * uTan * 2.);
+      for (int i = 0; i < 9; i++) {
+        float k = (float(i) + .5) / 9., g = a + float(i) * 2.39996; vec2 u = uv + vec2(cos(g), sin(g)) * k * R / (-p.z * uTan * 2.);
         vec3 v = at(u) - p; float d = dot(v, v); s += max(0., dot(v, n) - .012 * -p.z * .25 - .006) / (d + .004) * step(d, R * R) * (1. - d / (R * R));
       }
-      float ao = clamp(1. - s * .036, 0., 1.), lit = smoothstep(.7, 1.6, max(c.r, max(c.g, c.b)));
+      float ao = clamp(1. - s * .056, 0., 1.), lit = smoothstep(.7, 1.6, max(c.r, max(c.g, c.b)));
       o = vec4(c.rgb * mix(mix(vec3(ao), vec3(1.), vec3(.04, .02, .018) * (1. - ao)), vec3(1.), lit), c.a);
     }`, { attributes: EffectAttribute.DEPTH, uniforms: new Map([['uTan', new THREE.Uniform(new THREE.Vector2(1, 1))]]) });
   }
@@ -66,7 +67,7 @@ const HANDS = { 1: 'r', 2: 'l', 3: 'rl', f: 'r', b: 'rl', d: 'r', a: 'rl', X: 'r
 const CUT = new RegExp(`^(${Object.keys(CHARS).join('|')})[123bX]$`);
 
 // The levels Auto can choose, softest first: [level, sharpness]. Between two levels it's better to keep the shadows and soften the picture a little.
-const STEPS = [[0, 0.7], [0, 1], [1, 0.55], [1, 0.7], [1, 1], [2, 0.7], [2, 1], [3, 1]], ROOM = 15.2;
+const STEPS = [[0, 0.45], [0, 0.7], [0, 1], [1, 0.55], [1, 0.7], [1, 1], [2, 0.7], [2, 1], [3, 1]], ROOM = 15.2;
 
 export class View {
   constructor(canvas, { delay = 0 } = {}) {
@@ -81,8 +82,8 @@ export class View {
     this.sat = new HueSaturationEffect({ saturation: 0.08 }); this.ab = new ChromaticAberrationEffect({ offset: new THREE.Vector2(0, 0), radialModulation: true, modulationOffset: 0.25 });
     this.full = new EffectPass(this.cam, this.bloom, new ToneMappingEffect({ mode: ToneMappingMode.ACES_FILMIC }), this.sat, this.con = new BrightnessContrastEffect({ brightness: 0.02, contrast: 0.06 }), new VignetteEffect({ offset: 0.28, darkness: 0.62 }));
     this.creases = new Creases(); this.ao = new EffectPass(this.cam, this.creases); this.lens = new DepthOfFieldEffect(this.cam, { worldFocusDistance: 3, worldFocusRange: 6, bokehScale: 1.2, resolutionScale: 0.75 }); this.dof = new EffectPass(this.cam, this.lens); this.dof.enabled = false; this.comp.addPass(this.ao); this.comp.addPass(this.dof);
-    this.aa = new EffectPass(this.cam, new SMAAEffect()); this.fx = new EffectPass(this.cam, new Crisp()); this.abPass = new EffectPass(this.cam, this.ab);
-    this.comp.addPass(this.full); this.comp.addPass(this.abPass); this.comp.addPass(this.aa); this.comp.addPass(this.fx);
+    this.fx = new EffectPass(this.cam, new Crisp()); this.abPass = new EffectPass(this.cam, this.ab);
+    this.comp.addPass(this.full); this.comp.addPass(this.abPass); this.comp.addPass(this.fx);
     // Glow is blurry anyway, so build it from a half-size picture except on the strongest cards.
     const grow = this.bloom.setSize.bind(this.bloom); this.bloom.setSize = (w, h) => { const k = this.tier >= 3 ? 1 : this.tier === 2 ? 0.5 : 0.3; grow(Math.ceil(w * k), Math.ceil(h * k)); };
     this.stage.compile = async g => { r.setRenderTarget(this.comp.inputBuffer); const p = r.compileAsync(g, this.cam, this.scene); r.setRenderTarget(null); await p; };
@@ -93,24 +94,29 @@ export class View {
     this.wheels = [0, 1, 2].map(() => { const w = wheel('#6f8cff'); w.visible = false; w.userData.keep = 0; this.scene.add(w); return w; });
     this.fighters = new Map(); this.guests = new Map(); this.parked = []; this.impactT = 0; this.buf = []; this.rows = new Map(); this.time = 0;
     this.shakeK = 0; this.whiteK = 0; this.yaw = 0.5; this.cp = V3(0, 2, 8); this.cl = V3(0, 1, 0); this.mode = 'menu'; this.me = null;
-    this.res = 1; this.fov = 38; this.slow = 0; this.ft = [];
+    this.seenM = new THREE.Matrix4(); this.frustum = new THREE.Frustum(); this.ball = new THREE.Sphere(V3(), 2.4); this.making = new Map(); this.res = 1; this.fov = 38; this.slow = 0; this.ft = [];
     const saved = localStorage.getItem('ll-quality') ?? 'auto'; this.auto = saved === 'auto';
     if (this.auto) this.start(); else this.setTier(+saved);
     this.calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
   }
 
-  setQuality(q) { localStorage.setItem('ll-quality', q); this.auto = q === 'auto'; if (this.auto) { this.falls = {}; this.looks = 0; this.start(); } else { this.res = 1; this.setTier(+q); } }
+  async setQuality(q) { localStorage.setItem('ll-quality', q); this.auto = q === 'auto'; this.ft = []; this.ftT = this.bad = this.fine = 0; if (this.auto) { this.falls = {}; this.looks = 0; this.start(); } else { await this.ready(+q); if (localStorage.getItem('ll-quality') === q) { this.res = 1; this.setTier(+q); } } }
+  // The first time a level adds a light's shadow, every material needs a new graphics program. They're built side by side while the last picture stays up; done one by one the game would freeze.
+  async ready(t) {
+    if (!this.stage.needs(t)) return; this.hold = (this.hold ?? 0) + 1; this.stage.allow(t);
+    try { await Promise.race([Promise.all([this.stage.compile(this.scene), ...this.parked.map(f => this.stage.compile(f.root)), ...Object.values(this.stage.sets).filter(q => !q.g.parent).map(q => this.stage.compile(q.g))]), new Promise(r => setTimeout(r, 8000))]); } catch { /* they'll be built as they're needed */ } finally { this.hold--; }
+  }
   // Automatic graphics. The best level this device held last time is remembered; the first time, the chip's name gives a starting point. measure() then times real frames.
   start() {
     const gl = this.r.getContext(), e = gl.getExtension('WEBGL_debug_renderer_info'), n = this.chip = e ? String(gl.getParameter(e.UNMASKED_RENDERER_WEBGL)) : '';
     this.top = STEPS.length - (matchMedia('(pointer:coarse)').matches && matchMedia('(hover:none)').matches ? 2 : 1); this.falls = {}; this.noGpu = /SwiftShader|Basic Render|llvmpipe/i.test(n);
-    let s = null; try { s = JSON.parse(localStorage.getItem('ll-auto')); } catch { /* not ours */ }
-    const first = this.noGpu ? 0 : /NVIDIA|GeForce|RTX|Radeon (RX|Pro)|Arc|Apple M/i.test(n) ? 7 : /Adreno.*\b[78]\d\d|Immortalis|Mali-G(7[1-9]|[67]\d\d)|Apple GPU|Xclipse/i.test(n) ? 6 : /Adreno.*\b[345]\d\d|Mali-(4|T|G[35]\d\b)|PowerVR/i.test(n) || navigator.deviceMemory <= 2 ? 1 : 4;
+    let s = null; try { s = JSON.parse(localStorage.getItem('ll-auto2')); } catch { /* not ours */ }
+    const first = this.noGpu ? 1 : /NVIDIA|GeForce|RTX|Radeon (RX|Pro)|Arc|Apple M/i.test(n) ? 8 : /Adreno.*\b[78]\d\d|Immortalis|Mali-G(7[1-9]|[67]\d\d)|Apple GPU|Xclipse/i.test(n) ? 7 : /Adreno.*\b[345]\d\d|Mali-(4|T|G[35]\d\b)|PowerVR/i.test(n) || navigator.deviceMemory <= 2 ? 2 : 5;
     this.go(Math.min(this.top, s?.chip === n && STEPS[s.step] ? s.step : first), false);
   }
-  go(i, keep = true) { this.step = i; const [t, r] = STEPS[i]; this.res = r; if (t === this.tier) this.key = ''; else this.setTier(t); if (keep) localStorage.setItem('ll-auto', JSON.stringify({ chip: this.chip, step: i })); }
+  go(i, keep = true) { this.step = i; const [t, r] = STEPS[i]; this.res = r; if (t === this.tier) this.key = ''; else this.setTier(t); if (keep) localStorage.setItem('ll-auto2', JSON.stringify({ chip: this.chip, step: i })); }
   setTier(t) {
-    this.tier = t; uFine.value = t >= 2 ? 1 : 0; this.stage.quality(t); this.aa.enabled = t >= 3; this.fx.enabled = t < 3; /* whichever runs last is the one that reaches the screen */ this.aa.renderToScreen = t >= 3; this.fx.renderToScreen = t < 3; this.abPass.enabled = false; this.ao.enabled = t >= 3; this.dof.enabled = false; this.key = '';
+    this.tier = t; uFine.value = t >= 2 ? 1 : 0; this.stage.quality(t); this.abPass.enabled = false; this.ao.enabled = t >= 3; this.dof.enabled = false; this.key = '';
   }
   resize() {
     const w = this.cw = this.canvas.clientWidth, h = this.ch = this.canvas.clientHeight, pr = Math.min(devicePixelRatio, 2, Math.sqrt([6e5, 1.2e6, 2.3e6, 4e6][this.tier] * this.res / Math.max(1, w * h))), key = `${w},${h},${pr}`;
@@ -123,48 +129,74 @@ export class View {
     for (let i = 0; i < n + 1; i++) { const t = performance.now(); this.comp.render(0.001); this.r.setRenderTarget(null); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); if (i) best = Math.min(best, performance.now() - t); }
     return best;
   }
-  // Keeps an eye on the real frames. Eases off when the graphics are what's slow, and comes back up when there's room again.
+  // Keeps an eye on the real frames. A level chosen by hand is kept, and only its sharpness follows what the device can do. On Auto it eases off when the graphics are what's slow, and comes back up when there's room again.
   watch(ms) {
-    if (!this.auto || this.noGpu || document.hidden || this.paused || ms > 400) return;
+    if (this.stocking) { this.ft = []; this.ftT = this.bad = 0; return; } /* fighters are being made in the background: those hiccups say nothing about the graphics */
+    if (this.noGpu || this.hold || document.hidden || this.paused || ms > 400) return;
     // Eighty frames, or a second and a half: a machine that is struggling can't wait for eighty.
     this.ft.push(ms); this.ftT = (this.ftT ?? 0) + ms; const n = this.ft.length; if (n < 80 && (this.ftT < 1500 || n < 12)) return;
     const keep = Math.ceil(n * 0.92), jerky = this.ft.filter(m => m > 24).length > n / 8, avg = this.ft.sort((a, b) => a - b).slice(0, keep).reduce((a, b) => a + b) / keep; this.ft = []; this.ftT = 0;
     if (this.seen = (this.seen ?? 0) + 1, this.seen < 2) return;
+    if (!this.auto) {
+      const least = this.tier ? 0.3 : 0.5;
+      if (avg > 19.5 || jerky) { this.fine = 0; if (++this.bad < 2 && avg < 28 || this.res <= least) return; this.bad = 0; if (this.work > avg * 0.55 || avg < 36 && this.cost(1) < 10) return; /* the processor, or a battery saver: a softer picture wouldn't help */ this.res = Math.max(least, this.res * (avg > 30 ? 0.6 : 0.8)); this.peak = this.res; }
+      // Back up only a little at a time, and never past where it last slowed down until things have been fine for a good while.
+      else { this.bad = 0; if (this.res < 1 && ++this.fine >= (this.res * 1.2 > (this.peak ?? 1) ? 20 : 4) && avg < 17.6) { this.fine = 0; this.res = Math.min(1, this.res * 1.2); } }
+      return;
+    }
     if (this.mode !== this.was) { this.was = this.mode; this.bad = 0; if (this.mode === 'menu') this.looks = Math.min(this.looks ?? 0, 2); return; }
     if (avg > 19.5 || jerky) {
       // One stutter means nothing: something else on the device may have woken up. Two in a row, or a really slow stretch, does.
       if (++this.bad < 2 && avg < 28) return; this.bad = 0; this.fine = 0; if (!this.step) return;
       // Battery savers hold every page at 30 frames a second, however strong the device is. If a picture is quick to draw, a plainer one won't help.
-      const c = this.cost(); if (c < 10 && this.work < 10) { this.held = true; return; }
+      const c = this.cost(1); if (c < 10 && this.work < 10) { this.held = true; return; }
       this.falls[this.step] = (this.falls[this.step] ?? 0) + 1; let to = this.step - (avg > 30 ? 2 : 1);
       if (this.work > 10) while (to > 0 && STEPS[to][0] === this.tier) to--; /* the processor is behind: a softer picture alone won't help it */
+      if (this.work > avg * 0.55 && !STEPS[this.step][0]) return; /* already the plainest, and the picture isn't what's slow */
       this.go(Math.max(0, to)); return;
     }
     this.bad = 0; this.fine = (this.fine ?? 0) + 1; if (this.step >= this.top || (this.falls[this.step + 1] ?? 0) > 1) return;
-    if (this.mode === 'menu') { if ((this.looks ??= 0) < 5) { this.looks++; this.measure(true); } }
+    if (this.mode === 'menu') { if ((this.looks ??= 0) < 5) { this.looks++; this.measure(true).catch(() => {}); } }
     // In a match, only while nobody is fighting, and only back to what already worked.
     else if (this.fine > 3 && this.falls[this.step + 1] && (this.koId !== null || this.intro) && this.cost() < 11) { this.fine = 0; this.go(this.step + 1); }
   }
 
   // Draw everything once behind the loading screen, so nothing has to be built in the middle of a fight.
-  async warm() {
-    this.cast(Object.keys(CHARS).map((c, i) => [i, c]));
+  // Only two fighters are made here, one of each build: the player's own and another. rest() makes the others once the menu is up.
+  async warm(mine = 'volt') {
+    const men = ['volt', 'titan', 'ronin', 'reaver', 'msa', 'baba']; this.cast([[0, mine], [1, men.includes(mine) ? 'ember' : 'volt']]);
     let i = 0; for (const f of this.fighters.values()) { f.reset(); f.root.position.set(i++ * 0.7 - 2.8, 0, 0); f.ghost(this.scene); f.armed = true; f.arm = 1; }
     this.set.open('volt', '#58c7ff', V3()); for (const o of this.set.all) o.visible = true; this.set.want = this.set.haloTo = this.set.wingTo = 1; this.set.halo.material.uniforms.uK.value = 1;
     for (const o of [this.marks.mine, this.marks.foe, ...this.crescents]) o.visible = true; this.vfx.warm(); this.impactT = 0.1; this.abK = 1; this.mode = 'menu';
     // On a first visit there are a hundred small graphics programs to build. Hand them all over at once and the machine builds them side by side, with the page still alive.
-    await Promise.race([this.stage.compile(this.scene), new Promise(r => setTimeout(r, 20000))]).catch(() => {});
+    await Promise.race([Promise.all([this.stage.compile(this.scene), this.passes()]), new Promise(r => setTimeout(r, 20000))]).catch(() => {});
     for (let k = 0; k < 3; k++) this.frame(0.016);
     for (const f of this.fighters.values()) f.fadeGhosts(9);
-    this.abK = 0; this.vfx.clear(); this.vfx.cool(); this.set.close(); this.measure();
+    this.abK = 0; this.vfx.clear(); this.vfx.cool(); this.set.close(); await this.measure();
+  }
+  // The programs of the picture's finishing touches, built alongside everything else. They're only reached from inside a pass, so a stand-in scene holds them.
+  passes() {
+    const S = new THREE.Scene(), g = new THREE.PlaneGeometry(1, 1), b = this.bloom, last = this.fx.fullscreenMaterial, all = [b.luminancePass?.fullscreenMaterial, b.mipmapBlurPass?.downsamplingMaterial, b.mipmapBlurPass?.upsamplingMaterial, this.full.fullscreenMaterial, this.abPass.fullscreenMaterial, ...(this.tier >= 3 ? [this.ao.fullscreenMaterial] : [])].filter(Boolean);
+    for (const m of all) S.add(new THREE.Mesh(g, m)); this.r.setRenderTarget(this.comp.inputBuffer); const p = this.r.compileAsync(S, this.cam); this.r.setRenderTarget(null);
+    const T = new THREE.Scene(); T.add(new THREE.Mesh(g, last)); return Promise.all([p, this.r.compileAsync(T, this.cam)]).then(() => g.dispose());
+  }
+  // The other fighters, one at a time while nobody is fighting, so picking one is instant.
+  async rest(busy) {
+    const nap = ms => new Promise(r => setTimeout(r, ms)), quiet = () => new Promise(r => globalThis.requestIdleCallback ? requestIdleCallback(r, { timeout: 1500 }) : setTimeout(r, 60));
+    this.stocking = true; await nap(900);
+    for (const c of Object.keys(CHARS)) {
+      while (busy() || this.hold || document.hidden) { this.stocking = false; await nap(500); } this.stocking = true; await quiet();
+      const [need] = this.missing([[0, c]]); if (need && ![...this.fighters.values(), ...this.parked].some(f => f.char === c)) await this.make(need[1], need[2]).catch(() => {}); await nap(80);
+    }
+    await nap(400); this.stocking = false; this.falls = {}; this.looks = 0; // now the device can be judged fairly
   }
   // Find the best looking level that leaves room to spare. Nobody should have to open the settings for this.
   // again: another look from the menu. Many graphics chips are still half asleep while the page loads, and read slower than they are.
-  measure(again) {
-    if (!this.auto || this.noGpu) return; let n = 0; if (!again) for (const f of this.fighters.values()) f.root.visible = n++ < 3;
+  async measure(again) {
+    if (!this.auto || this.noGpu) return; let n = 0; const climb = async () => { await this.ready(STEPS[this.step + 1][0]); if (!this.auto) return false; this.go(this.step + 1, false); return true; }; if (!again) for (const f of this.fighters.values()) f.root.visible = n++ < 3;
     const began = performance.now(), late = () => performance.now() - began > (again ? 500 : 2500), from = this.step, take = () => { const c = this.cost(again ? 3 : 4); (this.timed ??= []).push([this.step, c]); return c; }; let ms = take();
     // Up while there's room. The next level is tried for real, and dropped again if it's too much.
-    while (ms < ROOM * 0.8 && this.step < this.top && (this.falls[this.step + 1] ?? 0) < 2 && !late()) { this.go(this.step + 1, false); ms = take(); if (ms > ROOM) { this.go(this.step - 1, false); break; } }
+    while (ms < ROOM * 0.8 && this.step < this.top && (this.falls[this.step + 1] ?? 0) < 2 && !late()) { if (!await climb()) return; ms = take(); if (ms > ROOM) { this.go(this.step - 1, false); break; } }
     if (!again) while (ms > ROOM && this.step > 0) { this.go(this.step - (ms > ROOM * 2 ? 2 : 1) < 0 ? 0 : this.step - (ms > ROOM * 2 ? 2 : 1), false); ms = take(); if (late() && this.step < 3) break; }
     if (!again) for (const f of this.fighters.values()) f.root.visible = true; if (again || this.step !== from) this.go(this.step);
   }
@@ -249,24 +281,57 @@ export class View {
   }
 
   // Who stands on the roof. list: [[id, char], ...]
-  cast(list) {
+  // later: ids whose fighter is still being made; they step in when they're ready.
+  cast(list, later = []) {
     if (list.length < 7) for (const [, c] of list) fetchVoice(c);
     const colors = palette(list);
     const want = new Map(list.map(([id, c]) => [id, c]));
     for (const [id, f] of this.fighters) if (want.get(id) !== f.char || colors.get(id) !== f.color) { f.park(); this.parked.push(f); this.fighters.delete(id); }
-    for (const [id, c] of want) if (!this.fighters.has(id)) { const i = this.parked.findIndex(f => f.char === c && f.color === colors.get(id)), f = i < 0 ? new Fighter(c, colors.get(id)) : this.parked.splice(i, 1)[0]; f.vid = id; this.scene.add(f.root); this.fighters.set(id, f); }
+    for (const [id, c] of want) if (!this.fighters.has(id) && !later.includes(id)) { const i = this.parked.findIndex(f => f.char === c && f.color === colors.get(id)), f = i < 0 ? new Fighter(c, colors.get(id)) : this.parked.splice(i, 1)[0]; f.vid = id; this.scene.add(f.root); this.fighters.set(id, f); }
+  }
+
+  // Those of a line-up nobody has made yet.
+  missing(list) { const colors = palette(list), all = [...this.fighters.values(), ...this.parked]; return list.filter(([id, c]) => !all.some(f => f.char === c && f.color === colors.get(id))).map(([id, c]) => [id, c, colors.get(id)]); }
+  // Makes a fighter in the background, graphics programs and all, and parks them until they're called.
+  make(c, color) {
+    const k = c + color; if (this.making.has(k)) return this.making.get(k);
+    const job = (async () => { await new Promise(r => setTimeout(r, 16)); const f = new Fighter(c, color); await Promise.race([this.stage.compile(f.root), new Promise(r => setTimeout(r, 6000))]).catch(() => {}); this.parked.push(f); })().finally(() => this.making.delete(k));
+    this.making.set(k, job); return job;
   }
 
   startRound(m, delay) {
     this.intro = null; this.entry = null; for (const id of [...this.guests.keys()]) this.leave(id);
     if (m.map) this.stage.use(m.map); this.delay = this.base0 = delay; this.lag = delay > 30 ? 110 : 20; this.late = 0; this.asked = null; this.outroS = null; this.stage.dimTo = 1; this.buf = []; this.offset = null; this.endCine(); this.vfx.clear(); this.cast(m.who); this.teams = new Map(m.who.map(w => [w[0], w[2]])); this.koId = null; this.winId = null; this.foeId = null; this.foeT = 0;
     for (const f of this.fighters.values()) { f.reset(); f.name = ''; f.bare = this.unarmed; f.low = false; } this.quietTill = 0;
-    this.rows = new Map(m.s.f.map(r => [r[0], row(r)])); this.shots = []; this.snap = m.s; this.mode = 'fight'; this.introT = -1; this.shotSeen = new Map();
+    this.rows = new Map(m.s.f.map(r => [r[0], row(r)])); this.shots = []; this.snap = m.s; this.mode = 'fight'; const my0 = this.rows.get(this.me); this.raw = my0 && { ...my0 };
+    this.ahead = delay > 30 && my0 ? new Ahead(m.who, this.me, { weapons: !this.unarmed, slick: m.map === 'lake' }) : null; this.off = { x: 0, y: 0, z: 0, yaw: 0 }; this.own = this.struck = this.shown = null; this.led = false; this.early = []; this.introT = -1; this.shotSeen = new Map();
     const c = this.centre(); const my = this.rows.get(this.me); this.yaw = this.wantYaw() ?? (my ? Math.atan2(-my.x, -my.z) - Math.PI / 2 : 0.6); this.frame1 = true; this.cl.copy(c);
   }
-  push(k, s) { const now = performance.now(), off = now - k; this.offset = this.offset === null ? off : off < this.offset || off - this.offset > 250 ? off : this.offset + Math.min(0.4, (off - this.offset) * 0.02); this.buf.push({ k, s });
+  // Online: the server's word on this player's own fighter. See shared/ahead.js.
+  hear(m) { this.own = m; }
+  push(k, s) { this.correct(k, s); const now = performance.now(), off = now - k; this.offset = this.offset === null ? off : off < this.offset || off - this.offset > 250 ? off : this.offset + Math.min(0.4, (off - this.offset) * 0.02); this.buf.push({ k, s });
     // Online: stay only as far behind as this connection's hiccups need.
     if (this.base0 > 30) { this.late = Math.max(off - this.offset, this.late * 0.992); this.delay += (Math.max(40, Math.min(110, 38 + this.late * 1.1)) - this.delay) * 0.03; } }
+
+  correct(k, s) {
+    const A = this.ahead, y = this.own; this.own = null; if (!A || !y) return; const r = s.f.find(q => q[0] === this.me);
+    // Hit, thrown or in a cutscene: carry on until the blow is seen on this screen too, then let the server lead.
+    if (y.off || !r || !mine({ st: r[7], mv: r[8] })) { this.struck ??= k; return; }
+    const d = A.hear(y, s.f); if (d) { const o = this.off; o.x += d[0]; o.y += d[1]; o.z += d[2]; o.yaw = wrap(o.yaw + d[3]); }
+  }
+  // Puts this player's own fighter where their presses have already taken it, instead of where the server last saw it.
+  lead(dt, t) {
+    const A = this.ahead, o = this.rows.get(this.me), raw = this.raw, f = this.fighters.get(this.me); if (!A?.f || !o || !raw || !f) return; Object.assign(o, raw);
+    if (this.live && !this.intro) A.run(dt); for (const e of A.news.splice(0)) { this.early.push([e[0], this.time]); this.show(e, true); }
+    if (this.struck !== null && t >= this.struck) { A.ok = false; this.struck = null; }
+    const on = A.ok && !this.cine && !this.slow && this.winId === null && raw.st !== 'ko', p = on ? A.f : raw, q = this.off, was = this.shown;
+    if (on !== this.led) { this.led = on; if (was) { q.x = was.x - p.x; q.y = was.y - p.y; q.z = was.z - p.z; q.yaw = wrap(was.yaw - p.yaw); } }
+    if (Math.hypot(q.x, q.z) > 1.8) q.x = q.y = q.z = q.yaw = 0; const k = Math.exp(-dt * 11); q.x *= k; q.y *= k; q.z *= k; q.yaw *= k;
+    o.x = p.x + q.x; o.y = Math.max(0, p.y + q.y); o.z = p.z + q.z; o.yaw = p.yaw + q.yaw; this.shown = { x: o.x, y: o.y, z: o.z, yaw: o.yaw }; if (!on) return;
+    // A blow of ours stays on show until it has landed or missed; its sparks come from the server.
+    if (raw.st === 'atk' && raw.t < (MOVES[raw.mv]?.at ?? 0) + 0.1 || p.st === 'atk' && (f.pre || raw.seq === p.seq)) return;
+    o.st = p.st; o.mv = p.mv; o.t = p.t; o.seq = p.seq; o.mx = p.mx; o.mz = p.mz;
+  }
 
   // A little of each fighter's own power goes into their emotes.
   flair(id, v) {
@@ -316,14 +381,14 @@ export class View {
     const k = Math.max(0, Math.min(1, (t - a.k) / (b.k - a.k)));
     for (let i = 0; i < b.s.f.length; i++) {
       const p = a.s.f[i], q = b.s.f[i], o = this.rows.get(q[0]);
-      if (!p || !o || p[0] !== q[0] || Math.hypot(p[1] - q[1], p[3] - q[3]) > 1.6) continue;
-      for (const [n, j] of [['x', 1], ['y', 2], ['z', 3]]) o[n] = p[j] + (q[j] - p[j]) * k;
-      o.yaw = p[4] + wrap(q[4] - p[4]) * k;
+      if (!p || !o || p[0] !== q[0] || Math.hypot(p[1] - q[1], p[3] - q[3]) > 1.6) continue; const w = this.ahead && q[0] === this.me ? this.raw : o;
+      for (const [n, j] of [['x', 1], ['y', 2], ['z', 3]]) w[n] = p[j] + (q[j] - p[j]) * k;
+      w.yaw = p[4] + wrap(q[4] - p[4]) * k;
     }
     this.shots = b.s.s.map(q => { const p = a.s.s.find(e => e[0] === q[0]); return p ? [q[0], p[1] + (q[1] - p[1]) * k, p[2] + (q[2] - p[2]) * k, q[3], q[4]] : q; });
   }
   apply(s, loud) {
-    this.snap = s; for (const r of s.f) this.rows.set(r[0], row(r));
+    this.snap = s; for (const r of s.f) this.rows.set(r[0], row(r)); const mineNow = this.rows.get(this.me); this.raw = mineNow && { ...mineNow };
     // How long the rules took to answer the last press, so the next one can be paced to match.
     if (this.asked) { const o = this.rows.get(this.me), dt = performance.now() - this.asked.t; if (o?.st === 'atk' && o.mv === this.asked.mv && o.seq !== this.asked.seq) { this.lag += (Math.min(250, Math.max(0, dt - o.t * 1000)) - this.lag) * 0.35; this.asked = null; } else if (dt > 500) this.asked = null; } this.shots = s.s; this.slow = s.w;
     for (const e of s.e) this.event(e, loud);
@@ -360,11 +425,14 @@ export class View {
     const o = this.rows.get(this.me), f = this.fighters.get(this.me);
     if (this.mode !== 'fight' || this.paused || this.cine || this.outroS || this.intro || this.winId !== null || this.slow || !o || !f || f.rag || f.pre || f.posing || !['idle', 'block', 'duck'].includes(o.st)) return;
     const q = this.rows.get(o.foe), yaw = q ? Math.atan2(q.x - o.x, q.z - o.z) : o.yaw, mv = pick({ char: f.char, meter: o.meter, cd: o.cd, arm: o.arm === 1 }, held, fresh, x * Math.sin(yaw) + z * Math.cos(yaw)); if (!mv) return;
-    this.asked = { mv, t: performance.now(), seq: o.seq }; f.lead(mv, Math.min(0.12, this.lag / 1000)); if (!CHARS[mv] && mv !== 'ult') { this.whooshed = this.time; sfx(MOVES[mv].w === 'titan' ? 'swing' : 'whoosh', MOVES[mv].w === 'titan' ? 0.1 : 0); }
+    this.asked = { mv, t: performance.now(), seq: (this.raw ?? o).seq }; f.lead(mv, Math.min(0.12, this.lag / 1000)); if (!CHARS[mv] && mv !== 'ult') { this.whooshed = this.time; sfx(MOVES[mv].w === 'titan' ? 'swing' : 'whoosh', MOVES[mv].w === 'titan' ? 0.1 : 0); }
   }
   endCine() { if (!this.cine) return; this.ui.line?.(''); this.cine.end(); this.cine = null; for (const f of this.fighters.values()) { f.root.visible = true; f.seq = -1; f.fade = f.fadeTo = 0; } this.yaw = this.wantYaw() ?? this.yaw; this.frame1 = true; this.ui.cine?.(null); }
 
-  event(e, loud) { near = this.loud(e); try { this.show(e, loud); } finally { near = 1; } }
+  event(e, loud) {
+    // Our own jump or roll was heard the moment it was pressed.
+    if ((e[0] === 'jump' || e[0] === 'dodge') && e[1] === this.me && this.ahead) { this.early = this.early.filter(x => this.time - x[1] < 1.2); const i = this.early.findIndex(x => x[0] === e[0]); if (i >= 0) { this.early.splice(i, 1); return; } }
+    near = this.loud(e); try { this.show(e, loud); } finally { near = 1; } }
   show(e, loud) {
     const x = this.vfx, F = id => this.fighters.get(id), C = id => F(id)?.color ?? '#fff', [t] = e;
     if (t === 'cineEnd' && this.cine?.a === F(e[1])) this.endCine(); else if (t === 'cineEnd' && loud && !this.cine) this.blast(e[1], e[2]);
@@ -516,7 +584,7 @@ export class View {
     const wide = this.cam.aspect < 1 ? 1 + (1 - this.cam.aspect) * 1.5 : 1;
     if (this.mode === 'menu') {
       const a = this.time * 0.06, m = this.fighters.get(this.focus ?? 0) ?? this.fighters.values().next().value, p = m?.root.position ?? V3();
-      const narrow = this.cam.aspect < 1, line = this.lineup, short = !narrow && innerHeight <= 620, off = narrow ? 0 : line ? 0.02 : short ? -0.36 * this.cam.aspect : this.cam.aspect < 1.6 ? -0.42 * this.cam.aspect : -0.95, back = narrow ? 5.6 : line ? 5.3 : 3.7, h = narrow ? 0.55 : line ? 0.62 : 1.02;
+      const narrow = this.cam.aspect < 1, line = this.lineup, short = !narrow && this.ch <= 620, off = narrow ? 0 : line ? 0.02 : short ? -0.36 * this.cam.aspect : this.cam.aspect < 1.6 ? -0.42 * this.cam.aspect : -0.95, back = narrow ? 5.6 : line ? 5.3 : 3.7, h = narrow ? 0.55 : line ? 0.62 : 1.02;
       P.set(p.x + Math.sin(a * 0.7) * 0.25 + off, narrow ? 1.0 : 1.25, p.z + back); L.set(p.x + off, h, p.z); fov = 36; k = 1 - Math.exp(-dt * 4);
       // A room: everybody in shot, inside the gap the panels leave.
       const F = this.free; if (line && F && !narrow) {
@@ -616,14 +684,14 @@ export class View {
   endPoses() { this.endIntro(); for (const f of this.fighters.values()) { f.posing = false; f.seq = -1; f.glow = 1; f.bladesOn = false; } }
 
   frame(dt) { const began = performance.now();
-    dt = Math.min(dt, 0.1); this.time += dt; this.resize();
+    if (this.hold) return; dt = Math.min(dt, 0.1); this.time += dt; this.resize();
     if (this.paused) { this.comp.render(0); return; }
     if (this.intro) this.introT += dt;
     if (this.outroS) {
       const s = this.outroS; s.t += dt; { const f = this.fighters.get(s.id); if (f) { f.ru.uRuP.value.w = s.t; s.sc.tick?.(f, this.vfx, s.t, this); } }
       for (const [at, fn] of this.cues) if (at > s.last && at <= s.t) fn();
       s.last = s.t; if (s.t >= s.len && this.queue.length) this.nextScene();
-    } else if (this.mode === 'fight') this.advance(performance.now());
+    } else if (this.mode === 'fight') { const now = performance.now(); this.advance(now); if (this.ahead) this.lead(dt, now - (this.offset ?? 0) - this.delay); }
     // Between rounds the winner gets a moment.
     if (this.mode === 'fight' && !this.outroS && !this.cine && this.koId !== null && this.winId === null && this.time - this.koT > 2 && this.over?.()) this.victory(this.alive().find(r => r.id === this.me)?.id ?? this.alive()[0].id);
     const adt = this.slow && !this.cine ? dt * 0.28 : dt;
@@ -632,7 +700,7 @@ export class View {
       if (this.mode === 'fight' && o && !this.outroS && !this.cine && !(f.posing && this.winId === id) && !this.intro && o.st !== 'cine') { if (f.posing) { f.root.position.set(o.x, o.y, o.z); f.root.rotation.y = o.yaw; } else { f.sync(o); if (o.st === 'held') this.carried(f, o); } }
       if (f.rag && (this.cine || this.outroS || this.mode !== 'fight' || !o || !['fly', 'down', 'ko'].includes(o.st))) f.getUp(!this.cine && !this.outroS && this.mode === 'fight');
       if (o?.st === 'atk' && !this.cine && !this.outroS && this.mode === 'fight' && !f.posing) this.reachFor(f, o);
-      f.cheap = this.tier < 2 && this.fighters.size > 2; f.update(adt, dt);
+      f.cheap = this.fighters.size > 2 && this.mode === 'fight' && !this.cine && !this.outroS && !this.intro && this.winId === null && id !== this.me && id !== this.foeId && !f.rag && !f.posing && (this.tier < 2 || this.work > 9); f.update(adt, dt);
       f.fadeGhosts(dt);
       if (this.mode !== 'fight' || this.outroS) continue;
       const rush = o && !this.cine && ((o.st === 'atk' && (o.mv === 'volt' || o.mv === 'ult' || o.mv === 'shade' || o.mv === 'h2' || o.mv === 'bk' || (MOVES[o.mv]?.hv && o.t > 0.24 && o.t < 0.5))) || o.st === 'dodge');
@@ -695,7 +763,9 @@ export class View {
     // Every bone's place is worked out once here, not again for each picture taken.
     this.cam.updateMatrixWorld(); this.scene.updateMatrixWorld(); this.scene.matrixWorldAutoUpdate = false;
     if (!crowd || !this.turn) { const a = this.r.shadowMap.needsUpdate; this.r.shadowMap.needsUpdate = false; this.stage.reflect(this.r, this.cam); this.r.shadowMap.needsUpdate = a; }
-    this.comp.render(dt); this.scene.matrixWorldAutoUpdate = true;
+    // Nobody pays for a fighter who isn't in the picture. A little beyond the edges still counts, for their shadow.
+    const away = []; if (this.fighters.size > 2) { this.seenM.multiplyMatrices(this.cam.projectionMatrix, this.cam.matrixWorldInverse); this.frustum.setFromProjectionMatrix(this.seenM); for (const f of this.fighters.values()) if (f.root.visible) { this.ball.center.copy(f.root.position); this.ball.center.y += 1; if (!this.frustum.intersectsSphere(this.ball)) { f.root.visible = false; away.push(f); } } }
+    this.comp.render(dt); this.scene.matrixWorldAutoUpdate = true; for (const f of away) f.root.visible = true;
     this.work = (this.work ?? 5) * 0.95 + (performance.now() - began) * 0.05;
   }
 

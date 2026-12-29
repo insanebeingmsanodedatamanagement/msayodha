@@ -207,15 +207,15 @@ export class Vfx {
 
   update(dt, cam, h) {
     this.points.material.uniforms.uH.value = h;
-    for (let i = 0; i < N; i++) {
-      const p = this.p[i];
-      if (p.life <= 0) { this.size[i] = 0; continue; }
+    // Only what's alive is worked out, packed at the front, and sent to the graphics chip.
+    let i = 0; for (const p of this.p) {
+      if (p.life <= 0) continue;
       p.life -= dt; const d = Math.exp(-p.drag * dt); p.vx *= d; p.vy = p.vy * d - p.g * dt; p.vz *= d; p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt;
       if (p.y < 0.02 && p.g > 0) { p.y = 0.02; p.vy *= -0.4; }
       const k = Math.max(0, p.life / p.max), f = k * k * (3 - 2 * k);
-      this.pos.set([p.x, p.y, p.z], i * 3); this.col.set([p.r * f, p.gr * f, p.b * f], i * 3); this.size[i] = Math.max(0, p.s + p.grow * (1 - k)) ;
+      const j = i * 3; this.pos[j] = p.x; this.pos[j + 1] = p.y; this.pos[j + 2] = p.z; this.col[j] = p.r * f; this.col[j + 1] = p.gr * f; this.col[j + 2] = p.b * f; this.size[i++] = Math.max(0, p.s + p.grow * (1 - k));
     }
-    for (const n of ['position', 'color', 'size']) this.geo.attributes[n].needsUpdate = true;
+    this.points.visible = i > 0; this.geo.setDrawRange(0, i); if (i) for (const n of ['position', 'color', 'size']) { const a = this.geo.attributes[n]; a.clearUpdateRanges(); a.addUpdateRange(0, i * a.itemSize); a.needsUpdate = true; }
     if (this.linkM) { this.linkM.count = this.nl; this.hookM.count = this.nh; this.linkM.instanceMatrix.needsUpdate = this.hookM.instanceMatrix.needsUpdate = true; this.nl = this.nh = 0; }
     this.live = this.live.filter(e => {
       e.life -= dt;
@@ -224,6 +224,7 @@ export class Vfx {
     });
     for (const t of this.trails.values()) if (t.m.visible) { ribbon(t.pos, t.pts, cam, k => 0.042 * (1 - k) * t.on); t.m.geometry.attributes.position.needsUpdate = true; }
     for (const l of this.lights) { const u = l.userData; if (u.life > 0) { u.life -= dt; l.intensity = u.k * Math.max(0, u.life / u.max); } else l.intensity = 0; }
+    if (!(this.rocks.visible = this.rock.some(r => r.s > 0))) return;
     const o = this.dummy ??= new THREE.Object3D();
     this.rock.forEach((r, i) => {
       if (r.s > 0) { r.t += dt; r.vy -= 16 * dt; r.x += r.vx * dt; r.y += r.vy * dt; r.z += r.vz * dt; if (r.y < 0.05) { r.y = 0.05; r.vy *= -0.3; r.vx *= 0.6; r.vz *= 0.6; } if (r.t > 2.5) r.s = Math.max(0, r.s - dt * 2); }

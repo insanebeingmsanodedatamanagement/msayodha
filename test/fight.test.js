@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Fight, CHARS, think, BTN, ARENA, CINE, cineLen, LOST, THROW, SLIP, MOVES } from '../shared/fight.js';
-import { Room, DT, cleanName, MAPS, BACK } from '../shared/room.js';
+import { Room, DT, cleanName, MAPS, BACK, WAIT } from '../shared/room.js';
 
 const seeded = s => () => { s = s + 0x6d2b79f5 | 0; let t = Math.imul(s ^ s >>> 15, 1 | s); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
 const run = (g, secs, inp = {}) => { for (let i = 0; i < secs * 60; i++) { g.step(DT, inp); for (const k in inp) inp[k] = { ...inp[k], p: 0 }; } };
@@ -203,12 +203,12 @@ test('leaving mid-match puts that player out, tells the others, and the match go
   wait(BACK + 1); assert.equal(r.phase, 'lobby'); assert.deepEqual(r.gone.map(g => g.name).sort(), ['P0', 'P1', 'P2']); assert.equal(r.players.size, 1); assert.equal(said.at(-1)[1].gone.length, 3);
 });
 
-test('a lost connection stops the match for 20 seconds, up to three times', () => {
+test('a lost connection stops the match for a while, up to three times', () => {
   const one = friends(3), [a, b] = one.ids; one.r.drop(b, false); assert.ok(one.r.hold.wait); const t = one.r.g.t; one.wait(15); assert.equal(one.r.g.t, t);
   assert.equal(one.r.rejoin('t1'), b); one.wait(3.2); assert.ok(one.r.g.t > t); assert.notEqual(one.r.g.by[b].st, 'ko');
   for (let i = 0; i < 2; i++) { one.r.drop(b, false); assert.ok(one.r.hold.wait); one.r.rejoin('t1'); one.wait(3.2); assert.notEqual(one.r.g.by[b].st, 'ko'); }
   one.r.drop(b, false); assert.equal(one.r.g.by[b].st, 'ko', 'a fourth time puts them out'); assert.equal(one.r.rejoin('t1'), b); assert.equal(one.r.players.get(b).left, false, 'but they can fight the next round');
-  const two = friends(2); two.r.drop(two.ids[0], false); two.wait(24); assert.equal(two.r.g.by[two.ids[0]].st, 'ko'); two.wait(4); assert.equal(two.r.phase, 'final'); assert.deepEqual(two.r.winners, [two.ids[1]]);
+  const two = friends(2); two.r.drop(two.ids[0], false); two.wait(WAIT + 4); assert.equal(two.r.g.by[two.ids[0]].st, 'ko'); two.wait(4); assert.equal(two.r.phase, 'final'); assert.deepEqual(two.r.winners, [two.ids[1]]);
   const three = friends(3); three.r.drop(three.ids[1], false); three.r.drop(three.ids[2], false); three.r.rejoin('t1'); assert.equal(three.r.hold.by, three.ids[2], 'waits for everyone'); assert.equal(three.r.hold.back, 0); three.r.handle(three.ids[0], { t: 'pause', v: false }); three.wait(3.2); assert.equal(three.r.paused, false, 'the host can carry on without them');
 });
 
@@ -286,7 +286,7 @@ test('S walks and aims low, and never sits down', () => {
 test('entrances are skipped only when everyone wants to', () => {
   const r = new Room({ out() {}, settings: { bots: 0 } }), a = r.add('A', 'a'), b = r.add('B', 'b'); r.handle(b, { t: 'ready', v: true }); r.handle(a, { t: 'start' }); r.tick(); const was = r.left;
   r.handle(a, { t: 'skip' }); r.tick(); assert.ok(r.left > 2 && r.left < was, 'one of two is not enough');
-  r.handle(b, { t: 'skip' }); assert.ok(r.left <= 0.9); assert.equal(r.phase, 'intro');
+  r.handle(b, { t: 'skip' }); assert.ok(r.left <= 1.4); assert.equal(r.phase, 'intro');
 });
 
 test('Kaal’s hook drags its catch to him, and Mayavi’s hands hit whoever stays put', () => {
@@ -345,4 +345,18 @@ test('an ultimate takes 28% from anyone, and no other single hit takes more than
     const g = duel(a, b), [f, q] = g.fs; g.startCine(f, q); for (let i = 0; i < 1500 && g.cine; i++) g.step(DT, {}); assert.ok(Math.abs((q.c.hp - q.hp) / q.c.hp - 0.28) < 0.001, `${a} on ${b}`);
     const was = q.hp; g.hurt(f, q, 999); assert.ok(Math.abs((was - q.hp) / q.c.hp - 0.18) < 0.001);
   }
+});
+
+test('everyone drops at once: the fight waits for all of them, then counts in', () => {
+  const { r, ids: [a, b], wait } = friends(2), t = r.g.t; r.drop(a, false); r.drop(b, false); assert.ok(r.empty);
+  assert.equal(r.rejoin('t0'), a); wait(5); assert.equal(r.g.t, t, 'still waiting for the other'); assert.equal(r.hold.by, b); assert.equal(r.place('t1').left > 0, true);
+  assert.equal(r.rejoin('t1'), b); wait(1); assert.equal(r.g.t, t); wait(2.3); assert.ok(r.g.t > t); assert.equal(r.paused, false);
+});
+test('coming back after the place was given up keeps name and rounds won; leaving on purpose does not', () => {
+  const { r, ids: [a, b, c], wait } = friends(4); r.settings.wins = 3; r.players.get(b).wins = 1; r.players.get(b).char = 'titan'; r.drop(b, false); wait(WAIT + 4); assert.equal(r.g.by[b].st, 'ko'); r.nextRound(); assert.ok(!r.players.has(b));
+  assert.deepEqual(r.place('t1'), { busy: true, left: 0, next: true }); assert.equal(r.rejoin('t1'), null); const id = r.comeBack('t1'), p = r.players.get(id); assert.equal(p.name, 'P1'); assert.equal(p.wins, 1); assert.equal(p.char, 'titan'); assert.equal(r.place('t1').busy, true); assert.equal(r.comeBack('t1'), null);
+  r.drop(c, true); r.nextRound(); assert.equal(r.place('t2'), null); assert.equal(r.comeBack('t2'), null); assert.equal(r.place('nobody'), null);
+});
+test('a new match never starts with somebody who is away', () => {
+  const { r, ids: [a, b, c] } = friends(3); r.handle(a, { t: 'lobby' }); r.drop(c, false); assert.ok(r.players.has(c), 'the place is kept in the room'); r.handle(b, { t: 'ready', v: true }); r.handle(a, { t: 'start' }); assert.equal(r.phase, 'intro'); assert.ok(!r.players.has(c)); assert.equal(typeof r.comeBack('t2'), 'number'); assert.equal(r.players.get(c).wins, 0);
 });

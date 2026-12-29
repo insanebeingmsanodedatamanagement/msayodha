@@ -48,6 +48,10 @@ It prints an `https://....trycloudflare.com` address. Open that address yourself
 
 Esc or P (Start on a gamepad) pauses. 
 
+**Losing the internet.** The fight stops for everyone for up to 40 seconds (`WAIT` in `shared/room.js`) and counts back in when the player returns, which happens by itself. Closed the game by accident? Open it again and the menu offers **Rejoin the match**. Someone who misses the 40 seconds is out of that round, but can come back into the match for the next one with their rounds kept. A match waits for the same person at most three times.
+
+**Kill calls.** With three or more fighting, the announcer calls first blood, then double, triple, monster kill and godlike for one fighter's knock-outs in a round. One on one has its own: **Counter**, **Killer combo** (six hits in a row), **What a comeback** (won from far behind), and **Dominating** and **Unstoppable** for two and three rounds won in a row.
+
 **Pausing online.** Anyone can pause, and it stops the fight for everyone. Each player gets 5 pauses a match, up to a minute each. If you are the only person in the room, pausing has no limit. The player who paused or the host can end it early, and a 3, 2, 1 count brings everyone back. If someone loses connection the match waits 20 seconds for them (up to three times per player per match; a very slow connection counts too). If they aren't back, or leave on purpose, they're out: the others fight on, or win if nobody is left to fight. The room shows who left. The CPU never takes over for a person.
 
 **Getting ready.** Online, the host can start only when every friend has pressed **I’m ready**. A rematch asks again. Only the host sees the match rules.
@@ -60,7 +64,9 @@ Esc or P (Start on a gamepad) pauses.
 
 **Who gets hurt in a group.** A plain punch, kick, grab or ultimate hurts one enemy, the nearest. Weapons, heavies, spins, sweeps and shockwaves hurt everyone they touch, for full damage each. Teammates are never hurt.
 
-**Graphics** pick their own level: the game times itself while loading, again in the menu, and keeps watching during fights.
+**Graphics** pick their own level: the game times itself while loading, again in the menu, and keeps watching during fights. If you choose a level yourself it stays on that level, and only the sharpness drops when frames are slow.
+
+**Turning the phone.** Tapping to start fills the screen and turns it sideways. Where a browser won't turn the screen (iPhone, some in-app browsers), the game turns its own page instead, and turns it back when the phone is held sideways.
 
 **Practice** in the main menu teaches 12 moves one at a time. The host picks the map (or Random) and can turn weapons off.
 
@@ -76,11 +82,14 @@ The game picks a quality level from your graphics chip and lowers it if frames a
 
 - `shared/fight.js`: the rules, fighters, move timings, damage and CPU brain. Change numbers here.
 - `shared/room.js`: rooms, rounds and settings. Runs on the server online and in the browser for CPU fights.
+- `shared/ahead.js`: runs your own fighter ahead of the server in online fights, so moving, blocking and jumping answer at once on slow internet. The server still decides every hit.
 - `server.js`: web server and online rooms.
-- `public/js/`: `view.js` camera and drawing, `fighter.js` and `clips.js` characters and animation, `outfits.js` clothes, `stage.js` and `maps.js` arenas, `weapons.js` weapons and cloth, `vfx.js` effects, `cine.js` ultimate cutscenes, `audio.js` sound and voices, `load.js` loading pictures, `welcome.js` first visit, `main.js` menus and controls.
+- `fighters.js`: counts which fighters win online.
+- `public/js/`: `view.js` camera and drawing, `fighter.js` characters, `turn.js` sideways play on phones that can't turn the screen, `outfits.js` clothes, `stage.js` and `maps.js` arenas, `weapons.js` weapons and cloth, `vfx.js` effects, `cine.js` ultimate cutscenes, `audio.js` sound and voices, `load.js` loading pictures, `welcome.js` first visit, `main.js` menus and controls.
+- `tools/`: `clips.js` is where every move is made, and `bake.js` packs them into `public/models/moves.bin`, the file the game loads. After changing a move or its source models, run `node tools/bake.js`; `npm test` fails if you forget.
 - `later/party-games/`: unfinished party games from an earlier idea. Not used by MSA Yodha.
 
-`npm test` checks the rules, fighter balance and online rooms.
+`npm test` checks the rules, fighter balance and online rooms. `node tools/balance.js` lets the CPU fight every pairing and prints who wins too often; add changes to try them first, such as `titan.hp=120`.
 
 ## Credits
 
@@ -90,7 +99,7 @@ Character models, hair and base animations by [Quaternius](https://quaternius.co
 
 Music from [OpenGameArt](https://opengameart.org), all CC0: *Mystical Enigmatic Background Music* by Cleyton Kauffman (menu), *T & T Free Cyberpunk Pack 2* posted by tricksntraps (rooftop, foundry), *March of may* by MyCannonSing and *Electronic Indian tabla tune* by GoatBoy (courtyard), *Black Diamond* by Joth (lake), *Tribal* by Of Far Different Nature (jungle), *A Newcomer* by Emmntt (haveli). Punches and metal by qubodup, hits by Independent.nu, swishes by artisticdude (CC0). Shouts and hurt sounds, all CC0: men by Pompei2, megaboots and EmoPreben (posted by Marscaleb), women by Cici Fyre (posted by Cethiel) and AuraVoice.
 
-Spoken lines, laughs, crying and the announcer are acted by computer voices made for this game, not by real people: invented with [Kokoro](https://github.com/hexgrad/kokoro) (Apache-2.0), performed with [Chatterbox](https://github.com/resemble-ai/chatterbox) (MIT). They carry Chatterbox’s inaudible watermark. Two laughs are recordings of real people: *Ghostly cackle laugh 1* and *Group giggling* by Nocturnal_Vanguard (OpenGameArt, CC0).
+Spoken lines, laughs, crying and the announcer are acted by computer voices made for this game, not by real people: invented with [Kokoro](https://github.com/hexgrad/kokoro) (Apache-2.0), performed with [Chatterbox](https://github.com/resemble-ai/chatterbox) (MIT). They carry Chatterbox’s inaudible watermark, except the announcer, who is Kokoro alone with effects added. Two laughs are recordings of real people: *Ghostly cackle laugh 1* and *Group giggling* by Nocturnal_Vanguard (OpenGameArt, CC0).
 
 ## Installing it as an app
 
@@ -108,7 +117,7 @@ Windows often runs the browser on the weaker chip. Settings > System > Display >
 
 ## Emotes
 
-Keys 1 to 6, or the speech bubble button (next to pause, in the room, and on the results). Six short moves with words and a sound, for players only. They stop as soon as you move or get hit, can be sent every 1.5 seconds, and never change the fight. Settings can hide other people’s. The list is `EMOTES` in `shared/room.js`, the moves are the `em_` clips in `public/js/clips.js`.
+Keys 1 to 6, or the speech bubble button (next to pause, in the room, and on the results). Six short moves with words and a sound, for players only. They stop as soon as you move or get hit, can be sent every 1.5 seconds, and never change the fight. Settings can hide other people’s. The list is `EMOTES` in `shared/room.js`, the moves are the `em_` clips in `tools/clips.js`.
 
 ## Limits on a small server
 
@@ -127,6 +136,16 @@ grant select, insert, update on public.ratings to service_role;
 ```
 
 Then give the server `SUPABASE_URL` (the project address) and `SUPABASE_KEY` (the secret key). The secret key belongs only in the host's settings, never in these files.
+
+## Which fighters win
+
+Every online round between real players is counted: which fighter, and whether it won. No names or players are kept. See the totals at `/api/fighters` (`volt` is one on one, `volt+` is in a group). To keep them when the server restarts, run this in the same Supabase project:
+
+```sql
+create table fighters (id text primary key, rounds integer not null default 0, wins integer not null default 0);
+alter table fighters enable row level security;
+grant select, insert, update on public.fighters to service_role;
+```
 
 ## How bodies move
 

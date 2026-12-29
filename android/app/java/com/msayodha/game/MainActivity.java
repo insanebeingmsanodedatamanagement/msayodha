@@ -28,7 +28,7 @@ public class MainActivity extends Activity {
     private static final Map<String, String> TYPES = new HashMap<>();
     static {
         String[] t = { "html", "text/html", "js", "text/javascript", "css", "text/css", "json", "application/json", "webmanifest", "application/manifest+json", "svg", "image/svg+xml",
-            "png", "image/png", "jpg", "image/jpeg", "webp", "image/webp", "woff2", "font/woff2", "glb", "model/gltf-binary", "hdr", "application/octet-stream", "mp3", "audio/mpeg" };
+            "png", "image/png", "jpg", "image/jpeg", "webp", "image/webp", "woff2", "font/woff2", "glb", "model/gltf-binary", "hdr", "application/octet-stream", "bin", "application/octet-stream", "mp3", "audio/mpeg" };
         for (int i = 0; i < t.length; i += 2) TYPES.put(t[i], t[i + 1]);
     }
     private WebView web;

@@ -1,8 +1,9 @@
 // Menus, controls, and the link between the screen and a room (online, or local against the CPU).
-import { Room, DT, MAPS, EMOTES, EMOTE_GAP, BACK } from '../shared/room.js';
+import { Room, DT, MAPS, EMOTES, EMOTE_GAP, BACK, WAIT } from '../shared/room.js';
 import { CHARS, BTN, MOVES, WEAPONS, LOST, HEAVY } from '../shared/fight.js';
 import { loadFighters, palette } from './fighter.js';
 import { View } from './view.js';
+import { turn, wide, high, spot, rect, ready as sideways } from './turn.js';
 import { LINES } from './lines.js';
 import { hush, unlock, sfx, announce, speak, setMusic, setMuted, isMuted, setMusicOff, musicOff } from './audio.js';
 
@@ -19,37 +20,56 @@ const store = { get name() { return localStorage.getItem('ll-name') ?? ''; }, se
 
 // Inside the Android app the files come from the phone, so the app is told where the rooms are.
 const NATIVE = location.hostname === 'appassets.androidplatform.net', SITE = NATIVE ? document.querySelector('meta[name=server]')?.content ?? '' : location.origin;
-let view, screen = 'home', room = null, me = null, net = null, err = '', faces = {}, link = null, lastPhase = '';
+let view, screen = 'home', room = null, me = null, net = null, err = '', faces = Object.fromEntries(KEYS.map(k => [k, `faces/${k}.webp`])), link = null, lastPhase = '';
 const invite = new URLSearchParams(location.search).get('room')?.toUpperCase().slice(0, 4) ?? '';
 
 /* ---------- connection: both kinds expose send(msg) and close() ---------- */
+// The place this player had in a room, kept for ten minutes, so closing the game by accident doesn't lose the match.
+const kept = {
+  get() { try { const l = JSON.parse(localStorage.getItem('ll-last')); return l && Date.now() - l.at < 600_000 ? l : null; } catch { return null; } },
+  set(code, token) { localStorage.setItem('ll-last', JSON.stringify({ code, token, at: Date.now() })); }, clear() { localStorage.removeItem('ll-last'); back = null; },
+};
+let back = null;
 function online(first) {
   if (!SITE) { goHome('Playing with friends isn’t switched on in this version yet. Fights against the CPU work without internet.'); return null; }
-  let ws, closed = false, tries = 0, seat = null, heard = 0, soon = 0, slow = 0;
+  let ws, closed = false, tries = 0, seat = null, heard = 0, soon = 0, slow = 0, lostAt = 0, keep = false, beats = 0;
   // Once a second we say hello and time the answer. No answer means bad internet: freeze, tell the player, and try a fresh connection.
-  const lost = () => { if (closed || !seat) return; const old = ws; old.onclose = old.onmessage = old.onopen = null; try { old.close(); } catch {} retry(); };
+  const lost = () => { if (closed || !seat) return; const old = ws; old.onclose = old.onmessage = old.onopen = null; /* the new connection takes the seat over; closing the old one first would count as leaving again */ setTimeout(() => { try { old.close(); } catch {} }, old.readyState === 1 ? 6000 : 0); retry(); };
   const retry = () => {
-    if (++tries > (seat ? 60 : 8)) { closed = true; return goHome('Lost the connection to the server. Check your internet, then join again.'); }
-    flash(navigator.onLine === false ? 'You’re offline. The fight will wait for you.' : 'Reconnecting…'); freeze(true); clearTimeout(soon);
-    soon = setTimeout(() => !closed && open(seat ? { t: 'join', code: seat.code, token: seat.token, name: store.name, char: store.char } : first), Math.min(3000, 400 * tries));
+    if (seat) lostAt ||= performance.now(); if (navigator.onLine !== false) tries++; // being offline doesn't use up the tries
+    if (tries > (seat ? 90 : 8)) { closed = keep = true; return goHome('Lost the connection to the server. Check your internet, then join again.'); }
+    status(); freeze(true); clearTimeout(soon);
+    soon = setTimeout(() => !closed && open(seat ? { t: 'join', code: seat.code, token: seat.token, name: store.name, char: store.char } : first), tries < 2 ? 0 : Math.min(3000, 350 * tries) + Math.random() * 300); // at once, then less and less often
+  };
+  // What's going on, and how long the others will wait.
+  const status = () => {
+    const s = Math.ceil(WAIT - (performance.now() - lostAt) / 1000), why = navigator.onLine === false ? 'You’re offline.' : 'Reconnecting…';
+    flash(!seat ? why : screen !== 'fight' ? `${why} Your place is kept.` : s > 0 ? `${why} The fight waits ${s} s for you.` : `${why} You can fight again next round.`);
   };
   const freeze = on => { if (frozen === on) return; frozen = on; view.paused = on || !!room?.paused; };
   const beat = setInterval(() => {
-    if (closed) return clearInterval(beat); const now = performance.now(); if (!seat || !heard) return;
+    if (closed) return clearInterval(beat); const now = performance.now(); if (!seat || !heard) return; if (lostAt) status(); else if (++beats % 5 === 0) kept.set(seat.code, seat.token);
     if (ws.readyState === 1) ws.send(JSON.stringify({ t: 'hb', k: Math.round(now) }));
-    const quiet = now - heard; if (quiet > 7000) { heard = now; lost(); } else if (quiet > 2500 && screen === 'fight') { flash('Slow internet. Waiting for the connection…'); freeze(true); slow = 0; }
+    const quiet = now - heard; if (quiet > 7000) { heard = now; lost(); } else if (quiet > 2500 && screen === 'fight') { lostAt ||= now; status(); freeze(true); slow = 0; }
   }, 900);
-  const net1 = () => { if (closed) return removeEventListener('online', net1); tries = 0; heard = performance.now(); lost(); }, net0 = () => { if (closed) return removeEventListener('offline', net0); if (seat) { flash('You’re offline. The fight will wait for you.'); freeze(true); } };
+  const net1 = () => { if (closed) return removeEventListener('online', net1); tries = 0; heard = performance.now(); lost(); }, net0 = () => { if (closed) return removeEventListener('offline', net0); if (seat) { lostAt ||= performance.now(); status(); freeze(true); } };
   addEventListener('online', net1); addEventListener('offline', net0);
+  // Back from another app or a locked screen: phones often kill the connection without saying so. Ask at once instead of waiting to find out.
+  const wake = () => {
+    if (closed) { document.removeEventListener('visibilitychange', wake); return removeEventListener('pageshow', wake); } if (document.hidden || !seat) return;
+    if (ws.readyState > 1) { tries = 0; return lost(); } if (ws.readyState !== 1 || performance.now() - heard < 2000) return;
+    const was = heard; ws.send(JSON.stringify({ t: 'hb', k: Math.round(performance.now()) })); setTimeout(() => { if (!closed && heard === was) { tries = 0; lost(); } }, 1500);
+  };
+  document.addEventListener('visibilitychange', wake); addEventListener('pageshow', wake);
   const open = msg => {
     const mine = ws = new WebSocket(SITE.replace(/^http/, 'ws'));
     ws.onopen = () => ws.send(JSON.stringify(msg));
     ws.onmessage = e => {
-      const m = JSON.parse(e.data); if (mine !== ws) return; heard = performance.now(); if (frozen) { freeze(false); if (tries === 0) flash(''); }
-      if (m.t === 'hb') { const ms = heard - m.k; slow = ms > 400 ? Math.min(5, slow + 1) : Math.max(0, slow - 1); if (slow >= 4) flash('Slow internet'); else if (slow === 0 && link === 'Slow internet' || link?.startsWith?.('Slow internet. ')) flash(''); return; }
-      if (m.t === 'joined') { seat = m; api.lan = m.lan; tries = 0; me = m.id; sessionStorage.setItem('ll-seat', JSON.stringify({ code: m.code, token: m.token })); history.replaceState(null, '', `?room=${m.code}`); flash(''); }
-      else if (m.t === 'err') { closed = true; sessionStorage.removeItem('ll-seat'); goHome(m.msg); }
-      else if (m.t === 'kicked') { closed = true; sessionStorage.removeItem('ll-seat'); goHome('The host removed you from the room.'); }
+      const m = JSON.parse(e.data); if (mine !== ws) return; heard = performance.now(); if (lostAt && m.t !== 'joined' && tries === 0) { lostAt = 0; flash(''); } /* it was only a hiccup */ if (frozen) { freeze(false); if (tries === 0) flash(''); }
+      if (m.t === 'hb') { const ms = heard - m.k; if (view.ahead) view.ahead.rtt += (Math.min(0.6, ms / 1000) - view.ahead.rtt) * 0.3; slow = ms > 400 ? Math.min(5, slow + 1) : Math.max(0, slow - 1); if (slow >= 4) flash('Slow internet'); else if (slow === 0 && link === 'Slow internet' || link?.startsWith?.('Slow internet. ')) flash(''); return; }
+      if (m.t === 'joined') { seat = m; api.lan = m.lan; tries = 0; me = m.id; sessionStorage.setItem('ll-seat', JSON.stringify({ code: m.code, token: m.token })); history.replaceState(null, '', `?room=${m.code}`); flash(''); kept.set(m.code, m.token); back = null; if (lostAt || first.token) { note('You’re back in.'); sfx('pick'); } lostAt = 0; }
+      else if (m.t === 'err') { closed = true; sessionStorage.removeItem('ll-seat'); kept.clear(); goHome((seat || first.token) && /no room/.test(m.msg) ? 'That match is over and the room has closed. Make a new room to play again.' : m.msg); }
+      else if (m.t === 'kicked') { closed = true; sessionStorage.removeItem('ll-seat'); kept.clear(); goHome('The host removed you from the room.'); }
       else receive(m);
     };
     ws.onclose = e => {
@@ -58,7 +78,7 @@ function online(first) {
       retry();
     };
   };
-  const api = { online: true, send: m => ws.readyState === 1 && ws.send(JSON.stringify(m)), tick() {}, close() { closed = true; frozen = false; clearInterval(beat); clearTimeout(soon); if (ws.readyState === 1) ws.send('{"t":"leave"}'); ws.close(); sessionStorage.removeItem('ll-seat'); } };
+  const api = { online: true, send: m => ws.readyState === 1 && ws.send(JSON.stringify(m)), tick() {}, close() { closed = true; frozen = false; clearInterval(beat); clearTimeout(soon); if (ws.readyState === 1) ws.send('{"t":"leave"}'); ws.close(); sessionStorage.removeItem('ll-seat'); if (!keep) kept.clear(); } };
   open(first); return api;
 }
 function local(practice = false) {
@@ -71,12 +91,13 @@ function local(practice = false) {
 }
 
 function receive(m) {
-  if (m.t === 'room') { const was = room?.phase; room = m; if (m.phase !== was) phase(m.phase, was); else if (screen === 'lobby') lobby(); else if (screen === 'final') again(); view.paused = frozen || !!m.paused; heldAt = performance.now(); if (m.paused !== wasPaused || m.paused) { if (wasPaused && !m.paused) menuOpen = false; if (m.paused !== wasPaused && screen === 'fight') { setMusic(m.paused ? 3 : 2); say(); clearTimeout(roundIntro.t); if (!m.paused && m.phase === 'intro' && m.n === 1) roundIntro.t = setTimeout(() => room?.phase === 'intro' && say('Round 1', 800), Math.max(0, m.left - 0.9) * 1000); } wasPaused = m.paused; if (screen === 'fight') pauseUi(); } buildHud(); }
+  if (m.t === 'room') { const was = room?.phase; room = m; if (m.phase !== was) phase(m.phase, was); else if (screen === 'lobby') lobby(); else if (screen === 'final') again(); view.paused = frozen || !!m.paused; view.live = m.phase === 'play' && !m.paused; heldAt = performance.now(); if (m.paused !== wasPaused || m.paused) { if (wasPaused && !m.paused) menuOpen = false; if (m.paused !== wasPaused && screen === 'fight') { setMusic(m.paused ? 3 : 2); say(); clearTimeout(roundIntro.t); if (!m.paused && m.phase === 'intro' && m.n === 1) roundIntro.t = setTimeout(() => room?.phase === 'intro' && say('Round 1', 800), Math.max(0, m.left - 0.9) * 1000); } wasPaused = m.paused; if (screen === 'fight') pauseUi(); } buildHud(); }
   else if (m.t === 'note') { note(m.msg); if (/ joined| is ready/.test(m.msg)) sfx('pick'); else if (/ left | lost /.test(m.msg)) sfx('off'); if (m.no && screen === 'fight') pauseUi(); }
-  else if (m.t === 'round') { view.me = me; view.unarmed = !room.settings.weapons; view.startRound(m, net.online ? 75 : 18); roundIntro(); }
+  else if (m.t === 'round') { newKills(m); view.me = me; view.unarmed = !room.settings.weapons; view.startRound(m, net.online ? 75 : 18); roundIntro(); }
+  else if (m.t === 'y') view.hear(m);
   else if (m.t === 's') view.push(m.k, m.s);
   else if (m.t === 'emote') gotEmote(m);
-  else if (m.t === 'skip') { view.endIntro(); clearTimeout(roundIntro.t); roundCall(800); }
+  else if (m.t === 'skip') { view.endIntro(); clearTimeout(roundIntro.t); roundCall(1100); }
   else if (m.t === 'refresh') { if (screen === 'lobby') lobby(); }
 }
 
@@ -90,8 +111,9 @@ function clearMatch() {
 function phase(p, was) {
   if (p !== 'lobby') document.querySelector('dialog')?.close();
   clearMatch();
+  if (p === 'lobby' || p === 'final') KILLS.n = 0;
   if (p === 'lobby') { screen = 'lobby'; setMusic(1); hud.hidden = true; say(); lobby(); }
-  else if (p === 'intro' || p === 'play') { screen = 'fight'; ui.replaceChildren(); hud.hidden = false; setMusic(2, room.map); if (p === 'play' && was !== 'play') { view.endPoses(); say('Fight', 650); announce('fight'); sfx('bell'); } }
+  else if (p === 'intro' || p === 'play') { screen = 'fight'; ui.replaceChildren(); hud.hidden = false; setMusic(2, room.map); if (p === 'play' && was !== 'play') { view.endPoses(); say('Fight', 950); announce('fight'); sfx('bell'); sfx('boom'); } }
   else if (p === 'final') { screen = 'final'; setMusic(3); hud.hidden = true; final(); }
   touchUi();
 }
@@ -104,12 +126,12 @@ function offerSkip() {
 }
 function roundIntro() {
   if (room.phase !== 'intro' || net.practice) return;
-  if (room.n === 1 && room.left > 2) { view.startIntro(room.left); offerSkip(); clearTimeout(roundIntro.t); roundIntro.t = setTimeout(() => room.phase === 'intro' && roundCall(1000), (room.left - 1.25) * 1000); } else roundCall(1200);
+  if (room.n === 1 && room.left > 2) { view.startIntro(room.left); offerSkip(); clearTimeout(roundIntro.t); roundIntro.t = setTimeout(() => room.phase === 'intro' && roundCall(1250), (room.left - 1.55) * 1000); } else roundCall(1200);
 }
 // Tell the camera which part of the screen the room's panels leave open.
 function gap() {
-  const q = s => document.querySelector(s)?.getBoundingClientRect(), a = q('.lobby .roster'), b = q('.lobby .rules'), c = q('.lobby .pick'), t = q('.lobby .bar'), edge = b?.width ? b.left : innerWidth - 14; if (!a || !c || edge - a.right < 60) { view.free = null; return; }
-  const top = t.bottom - 8, low = c.top - (innerHeight > 620 ? 44 : 0); view.free = { x: (a.right + edge) / 2 / innerWidth, w: (edge - a.right) / innerWidth, y: (top + low) / 2 / innerHeight, h: Math.max(0.3, (low - top) / innerHeight) };
+  const q = s => rect(document.querySelector(s)), a = q('.lobby .roster'), b = q('.lobby .rules'), c = q('.lobby .pick'), t = q('.lobby .bar'), edge = b?.width ? b.left : wide() - 14; if (!a || !c || edge - a.right < 60) { view.free = null; return; }
+  const top = t.bottom - 8, low = c.top - (high() > 620 ? 44 : 0); view.free = { x: (a.right + edge) / 2 / wide(), w: (edge - a.right) / wide(), y: (top + low) / 2 / high(), h: Math.max(0.3, (low - top) / high()) };
 }
 addEventListener('resize', () => requestAnimationFrame(() => screen === 'lobby' && gap()));
 // The fighters, in a strip you swipe or step through. It remembers where it was when the room redraws, then glides to the pick.
@@ -162,12 +184,14 @@ function greet(id, char, f) {
 function stageMenu(list, focus, line) {
   view.mode = 'menu'; view.endCine(); view.endIntro(); view.winId = null; view.koId = null; view.slow = 0; view.lineup = line;
   const fresh = !stageMenu.on; stageMenu.on = true;
-  view.cast(list); view.focus = focus;
+  // Whoever isn't made yet joins the line a moment later, one by one, so the screen never freezes for them.
+  const late = view.missing(list).filter(([id]) => id !== focus), turnOf = stageMenu.turn = {}, all = list; view.cast(list, late.map(l => l[0])); view.focus = focus;
+  if (late.length) view.make(late[0][1], late[0][2]).then(() => { if (stageMenu.turn === turnOf && view.mode === 'menu') stageMenu(all, focus, line); }, () => {});
   const rest = list.filter(([id]) => id !== focus);
   for (const [id, char] of list) {
     // Up to three in a line; more than that stand like a team photo, the back row looking through the gaps.
     const f = view.fighters.get(id), i = rest.findIndex(r => r[0] === id), side = i % 2 ? -1 : 1, back = i > 1;
-    if (back) f.root.position.set([0.55, -0.55, 1.65][i - 2], 0, -1.15); else f.root.position.set(i < 0 ? 0 : side * 1.05, 0, i < 0 ? 0.1 : -0.15); f.root.rotation.y = i < 0 ? -0.25 : back ? 0 : -side * 0.22;
+    if (!f) continue; if (back) f.root.position.set([0.55, -0.55, 1.65][i - 2], 0, -1.15); else f.root.position.set(i < 0 ? 0 : side * 1.05, 0, i < 0 ? 0.1 : -0.15); f.root.rotation.y = i < 0 ? -0.25 : back ? 0 : -side * 0.22;
     if (!fresh && f.shown === char) continue;
     f.reset(); f.shown = char; f.play('guard', { loop: true, fade: 0, at: (id * 0.37) % 1 }); f.fade = 1; f.glow = 1.4;
     view.vfx.ring(f.root.position, f.color, i < 0 ? 2.2 : 1.2, 0.6);
@@ -213,7 +237,7 @@ function settings() {
     const at = document.activeElement, key = at?.textContent, g = at?.parentElement?.getAttribute('aria-label');
     body.replaceChildren(h('span', {}, 'Sound'), seg('Sound', onoff, !isMuted(), v => { setMuted(!v); draw(); }), h('span', {}, 'Music'), seg('Music', onoff, !musicOff(), v => { setMusicOff(!v); draw(); }),
       h('span', {}, 'Emotes'), seg('Emotes', [[true, 'Everyone'], [false, 'Only mine']], !hushed(), v => { localStorage.setItem('ll-hush', v ? '0' : '1'); draw(); }),
-      h('span', {}, 'Graphics'), seg('Graphics', [['auto', 'Auto'], ['0', 'Low'], ['1', 'Medium'], ['2', 'High'], ['3', 'Ultra']], localStorage.getItem('ll-quality') ?? 'auto', v => { view.setQuality(v); draw(); }),
+      h('span', {}, 'Graphics'), seg('Graphics', [['auto', 'Auto'], ['0', 'Low'], ['1', 'Medium'], ['2', 'High'], ['3', 'Ultra']], localStorage.getItem('ll-quality') ?? 'auto', v => { view.setQuality(v).then(draw); draw(); }),
       ...(canFull() ? [h('span', {}, 'Full screen'), seg('Full screen', onoff, inFull(), async v => { if (v !== inFull()) try { await flipFull(); } catch {} draw(); })] : []));
     for (const b of body.querySelectorAll('button')) if (g && b.textContent === key && b.parentElement.getAttribute('aria-label') === g) b.focus();
   };
@@ -226,7 +250,7 @@ function askName(then) {
   const d = modal('Your name', 'modal', h('form', { onsubmit: e => { e.preventDefault(); const v = i.value.trim(); if (!v) return i.focus(); store.name = v; d.close(); then ? then() : home(); } }, h('p.note', {}, 'This is what your friends see above your fighter.'), i, h('button.go', {}, then ? 'Continue' : 'Save')));
   i.focus(); i.select();
 }
-const connect = msg => { err = ''; if (navigator.onLine === false) return note('You’re offline. Fight the CPU and Practice still work; playing friends needs a connection.'); const go = () => { net = online({ ...msg, name: store.name, char: store.char }); }; store.name ? go() : askName(go); };
+const connect = msg => { err = ''; if (navigator.onLine === false) return note('You’re offline. Fight the CPU and Practice still work; playing friends needs a connection.'); const go = () => { const l = kept.get(); net = online({ ...msg, ...(l && msg.code === l.code ? { token: l.token } : {}), name: store.name, char: store.char }); }; store.name ? go() : askName(go); };
 function askCode() {
   const i = h('input.code', { maxlength: 4, placeholder: 'ABCD', autocomplete: 'off', autocapitalize: 'characters', 'aria-label': 'Room code' }), bad = h('p.err', { role: 'alert' });
   const d = modal('Join a room', 'modal', h('form', { onsubmit: e => { e.preventDefault(); const c = i.value.trim().toUpperCase(); if (c.length !== 4) { bad.textContent = 'Room codes are 4 letters.'; return i.focus(); } d.close(); connect({ t: 'join', code: c }); } }, h('p.note', {}, 'Type the 4-letter code from your friend.'), i, bad, h('button.go', {}, 'Join')));
@@ -264,10 +288,10 @@ function emoteTick() {
   for (const [id, b] of bubbles) {
     if (performance.now() > b.until) { b.el.remove(); bubbles.delete(id); continue; }
     let p = null; const row = ui.querySelector(`.score [data-p="${id}"]`), f = view.fighters.get(id);
-    if (row) { const r = row.getBoundingClientRect(); p = { x: r.left + r.width / 2, y: r.top + r.height / 2 + 22 }; }
+    if (row) { const r = rect(row); p = { x: r.left + r.width / 2, y: r.top + r.height / 2 + 22 }; }
     else if (f && !document.body.classList.contains('cine')) { const head = f.at('Head'); p = view.project(head.setY(head.y + 0.34)); if (p && H?.tags.has(id) && screen === 'fight') p.y -= 30; }
     b.el.style.visibility = p ? '' : 'hidden';
-    if (p) { const w = b.w ??= b.el.offsetWidth / 2 + 8; b.el.style.transform = `translate(${Math.max(w, Math.min(innerWidth - w, p.x))}px,${Math.max(54, p.y)}px) translate(-50%,-100%)`; }
+    if (p) { const w = b.w ??= b.el.offsetWidth / 2 + 8; b.el.style.transform = `translate(${Math.max(w, Math.min(wide() - w, p.x))}px,${Math.max(54, p.y)}px) translate(-50%,-100%)`; }
   }
   if ($('#emo') && !canEmote()) closeEmotes();
 }
@@ -275,8 +299,8 @@ function closeEmotes() { $('#emo')?.remove(); for (const b of document.querySele
 function openEmotes(at) {
   if ($('#emo')) return closeEmotes(); if (!canEmote()) return;
   const box = h('div', { id: 'emo', role: 'group', 'aria-label': 'Emotes' }, EKEYS.map((k, i) => h('button', { onclick: () => emote(k) }, icon(k), h('span', {}, EMOTES[k]), TOUCH ? null : h('kbd', {}, String(i + 1)))));
-  document.body.append(box); at.setAttribute('aria-expanded', 'true'); const r = at.getBoundingClientRect(), w = box.offsetWidth, t = box.offsetHeight, up = r.top > innerHeight / 2;
-  box.style.left = `${Math.max(10, Math.min(innerWidth - w - 10, r.left + r.width / 2 - w / 2))}px`; box.style.top = `${Math.max(8, Math.min(innerHeight - t - 8, up ? r.top - t - 10 : r.bottom + 10))}px`;
+  document.body.append(box); at.setAttribute('aria-expanded', 'true'); const r = rect(at), w = box.offsetWidth, t = box.offsetHeight, up = r.top > high() / 2;
+  box.style.left = `${Math.max(10, Math.min(wide() - w - 10, r.left + r.width / 2 - w / 2))}px`; box.style.top = `${Math.max(8, Math.min(high() - t - 8, up ? r.top - t - 10 : r.bottom + 10))}px`;
 }
 const emoteBtn = cls => h(`button.emobtn.${cls}`, { 'aria-label': 'Emotes', title: 'Emotes', 'aria-expanded': 'false', 'data-k': 'emotes', onclick: e => openEmotes(e.currentTarget) }, icon('talk'), cls === 'wide' ? h('span', {}, 'Emotes') : null);
 addEventListener('pointerdown', e => { if ($('#emo') && !e.target.closest('#emo,.emobtn')) closeEmotes(); }, true);
@@ -352,15 +376,30 @@ function rateIt() {
   draw(myStars()); modal('Rate the game', 'modal ratebox', row, total, note);
 }
 
-function home(code = '') {
+function home(code = '') { DUEL.run = null;
   home.code = code; stageMenu([[0, store.char]], 0, false);
   show(h('div.home', {},
     h('header.bar', {}, h('button.tagbtn', { 'data-k': 'name', 'aria-label': 'Change your name', onclick: () => askName() }, h('small', {}, 'Playing as'), h('b', {}, store.name || 'Set your name'), icon('edit')), h('div.pulse', { hidden: true }), tools()),
     h('div.main', {}, h('h1.logo', {}, 'MSA ', h('br'), 'Yodha', h('sup', {}, 'Beta')), code ? h('p.lead', {}, `You’re invited to room ${code}.`) : null, err ? h('p.err', { role: 'alert' }, err) : null,
       h('nav.menu', { 'aria-label': 'Main menu' }, code ? item(`Join room ${code}`, 'Fight your friends', () => connect({ t: 'join', code }), true) : item('Fight the CPU', 'Up to five opponents', () => { err = ''; net = local(); }, true),
         item('Create a room', 'Get a code to share', () => connect({ t: 'create' })), code ? item('Fight the CPU', 'Play on your own', () => { err = ''; net = local(); }) : item('Join a room', 'Enter a friend’s code', askCode), item('Practice', 'Learn one move at a time', () => { err = ''; net = local(true); }), item('How to play', '', controls), item('Settings', '', settings), APP() ? null : item('Install the app', '', install)), maker()),
-    h('div.showcase', {}, about(store.char), statBtn(), h('div.flip', {}, tool('back', 'Previous fighter', () => step(-1)), h('span', {}, `${KEYS.indexOf(store.char) + 1} / ${KEYS.length}`), tool('next', 'Next fighter', () => step(1)))))); pulse(); if (performance.now() - saidAt > 8000) hello();
+    h('div.showcase', {}, about(store.char), statBtn(), h('div.flip', {}, tool('back', 'Previous fighter', () => step(-1)), h('span', {}, `${KEYS.indexOf(store.char) + 1} / ${KEYS.length}`), tool('next', 'Next fighter', () => step(1)))))); pulse(); backItem(); wayBack(); if (performance.now() - saidAt > 8000) hello();
 }
+
+// Closed the game, or lost the internet for a long time? If the place is still there, the menu offers the way back first.
+let backAt = -1e9;
+async function wayBack() {
+  const l = kept.get(); if (!l || !SITE || net || document.hidden || performance.now() - backAt < 4000) return; backAt = performance.now();
+  try { const s = await (await fetch(`${SITE}/api/seat`, { method: 'POST', cache: 'no-store', body: JSON.stringify({ code: l.code, token: l.token }) })).json(); if (s.ok) back = { ...s, ...l, till: performance.now() + s.left * 1000 }; else if (s.ok === false) kept.clear(); } catch { return; /* no internet: look again later */ }
+  backItem();
+}
+function backItem() {
+  const nav = ui.querySelector('.home .menu'); if (!nav || net) return; let b = nav.querySelector('[data-k=rejoin]'); if (!back) return b?.remove();
+  const s = Math.ceil((back.till - performance.now()) / 1000), hint = !back.busy ? `Room ${back.code}` : s > 0 ? `Waiting ${s} s for you` : 'You join the next round', name = back.busy ? 'Rejoin the match' : 'Back to your room';
+  if (!b) { b = item('', ' ', () => { const l = kept.get(); if (l) connect({ t: 'join', code: l.code }); }, true); b.dataset.k = 'rejoin'; nav.prepend(b); }
+  b.firstChild.textContent = name; b.lastChild.textContent = hint;
+}
+setInterval(() => { if (screen === 'home' && !net) { backItem(); wayBack(); } }, 1000);
 
 /* ---------- pause ---------- */
 function pause(on = !menuOpen) {
@@ -557,10 +596,30 @@ function updateHud() {
   if (net?.practice && m) lessonTick(m);
   if (m && H.wb) { H.wb.style.transform = `scaleX(${m.en / 100})`; const left = Math.max(1, Math.ceil((1 - m.en / 100) * LOST)), key = m.arm === 2 ? left : m.arm ? 'in' : 'ok'; if (H.wk !== key) { if (typeof H.wk === 'number' && key === 'ok') { sfx('draw'); H.box.classList.add('back'); setTimeout(() => H.box?.classList.remove('back'), 700); } H.wk = key; H.box = H.wb.closest('.wbox'); H.ws.textContent = m.arm === 2 ? `Back in ${left}s` : m.arm ? 'In hand' : 'Ready'; H.box.classList.toggle('drawn', m.arm === 1); H.box.classList.toggle('lost', m.arm === 2); if (T.arm) { T.arm.classList.toggle('hot', m.arm === 1); T.arm.classList.toggle('lost', m.arm === 2); T.arm.lastChild.textContent = m.arm === 2 ? `${left}s` : 'Weapon'; } } T.arm?.style.setProperty('--cd', m.arm === 2 ? 1 - m.en / 100 : 0); }
   if (m && H.meter) { H.meter.style.transform = `scaleX(${m.meter / 100})`; H.mt.classList.toggle('full', m.meter >= 100); if (H.uk !== m.meter >= 100) { H.uk = m.meter >= 100; H.ul.lastChild.textContent = H.uk ? CHARS[room.players.find(p => p.id === me)?.char]?.ult ?? 'Ultimate' : 'Grab'; } H.pw.classList.toggle('off', m.cd > 0); if (T.power) { const u = m.meter >= 100; if (T.power.u !== u) { T.power.u = u; T.power.classList.toggle('hot', u); T.power.lastChild.textContent = u ? 'Ultimate' : 'Power'; } T.power.style.setProperty('--cd', u ? 0 : m.cd); } }
-  for (const [id, t] of H.tags) { const f = view.fighters.get(id), o = view.rows.get(id), p = f && o?.st !== 'ko' && !view.intro && view.edge(f.at('Head').setY(f.at('Head').y + 0.38)); t.classList.toggle('far', !!p?.off); if (p) p.y = Math.max(p.y, H.low ??= hud.querySelector('.top').getBoundingClientRect().bottom + 24); t.classList.toggle('foe', id === view.foeId && view.alive().length > 2); t.style.display = p ? '' : 'none'; if (p) t.style.transform = `translate(${p.x}px,${p.y}px) translate(-50%,-100%)`; }
+  for (const [id, t] of H.tags) { const f = view.fighters.get(id), o = view.rows.get(id), p = f && o?.st !== 'ko' && !view.intro && view.edge(f.at('Head').setY(f.at('Head').y + 0.38)); t.classList.toggle('far', !!p?.off); if (p) p.y = Math.max(p.y, H.low ??= rect(hud.querySelector('.top')).bottom + 24); t.classList.toggle('foe', id === view.foeId && view.alive().length > 2); t.style.display = p ? '' : 'none'; if (p) t.style.transform = `translate(${p.x}px,${p.y}px) translate(-50%,-100%)`; }
   if (comboT && performance.now() > comboT) { comboT = 0; H.combo.classList.remove('on'); }
 }
 
+// With three or more fighting, knock-outs are called like kills: the first of the match, then every extra one by the same fighter in a round.
+const KILLS = { n: 0, by: new Map(), blood: false }, STREAK = { 2: ['Double kill', 'k2'], 3: ['Triple kill', 'k3'], 4: ['Monster kill', 'k4'], 5: ['Godlike', 'k5'] };
+// One on one has its own calls. down: how far behind each has been this round. run: rounds won in a row, kept from one match to the next.
+const DUEL = { down: new Map(), run: null, soft: 0, t: 0 };
+function duelHit([, , , , , by, who, combo, , , counter]) {
+  const a = view.rows.get(by), b = view.rows.get(who), two = view.fighters.size === 2; if (!a || !b) return; if (two) DUEL.down.set(who, Math.max(DUEL.down.get(who) ?? 0, a.hp - b.hp));
+  if (net?.practice || !two && by !== me && who !== me) return; const now = performance.now(), key = combo === 6 ? 'combo' : counter ? 'counter' : null; if (!key || now - DUEL.soft < 7000) return;
+  if (announce(key, 0.05, true)) DUEL.soft = now;
+}
+function duelKo([, who, by]) {
+  if (view.fighters.size !== 2 || net?.practice || by === who) return; const r = DUEL.run = { id: by, n: DUEL.run?.id === by ? DUEL.run.n + 1 : 1 }, back = (DUEL.down.get(by) ?? 0) >= 0.35 && view.rows.get(by)?.hp <= 0.4;
+  const [text, key] = back ? ['Comeback', 'comeback'] : r.n > 2 ? ['Unstoppable', 'unstop'] : r.n === 2 ? ['Dominating', 'dominate'] : []; if (!key) return; const n = room.n;
+  clearTimeout(DUEL.t); DUEL.t = setTimeout(() => { if (screen !== 'fight' || room?.n !== n) return; card(room.players.find(p => p.id === by)?.name ?? '', text, view.fighters.get(by)?.color ?? '#fff', 1700); announce(key); sfx('boom'); }, 1500);
+}
+function newKills(m) { if (m.n === KILLS.n) return; DUEL.down.clear(); /* only back from a lost connection */ KILLS.n = m.n; KILLS.by.clear(); if (m.n === 1) KILLS.blood = false; }
+function killCall([, who, by]) {
+  if (view.fighters.size < 3 || net?.practice || by === who || !view.fighters.has(by)) return false;
+  const n = (KILLS.by.get(by) ?? 0) + 1, first = !KILLS.blood; KILLS.by.set(by, n); KILLS.blood = true; const [text, key] = STREAK[Math.min(5, n)] ?? (first ? ['First blood', 'blood'] : []); if (!key) return false;
+  card(room.players.find(p => p.id === by)?.name ?? '', text, view.fighters.get(by).color, 1900); announce(key, 0.12); sfx('boom', 0.1); return true;
+}
 function hooks() {
   view.ui = {
     line: (text, c, ms, wait = 0) => { const el = $('#line'); clearTimeout(lineT); if (!text) return el.replaceChildren(); lineT = setTimeout(() => { el.replaceChildren(h('p', { c }, text)); lineT = setTimeout(() => el.replaceChildren(), ms); }, wait); },
@@ -578,7 +637,9 @@ function hooks() {
       if (e[0] === 'time') { say('Time', 1400); announce('time'); }
       if (e[0] === 'grab' && e[4] === me && H) say(TOUCH ? 'Tap Block!' : 'Space!', 420);
       if (e[0] === 'escape' && (e[3] === me || e[4] === me) && H) { H.combo.replaceChildren(h('small', {}, e[3] === me ? 'Escaped' : 'They got out')); H.combo.classList.add('on'); comboT = performance.now() + 900; }
-      if (e[0] === 'ko' && view.alive().length <= 2) { say('K.O.', 1700); announce('ko', 0.12); }
+      if (e[0] === 'hit') duelHit(e);
+      if (e[0] === 'ko' && !killCall(e)) { if (view.alive().length <= 2) { say('K.O.', 1700); announce('ko', 0.12); duelKo(e); } }
+      if (e[0] === 'perfect') clearTimeout(DUEL.t);
     },
   };
 }
@@ -614,9 +675,10 @@ function sendInput(now) {
   // away, even while the camera is still swinging round after someone changes sides.
   const a = (view.rows.get(me)?.st !== 'ko' ? view.wantYaw() : null) ?? view.camYaw ?? 0, wx = Math.cos(a) * x + Math.sin(a) * y, wz = -Math.sin(a) * x + Math.cos(a) * y;
   const m = { t: 'in', x: Math.round(wx * 100) / 100, z: Math.round(wz * 100) / 100, b }, key = JSON.stringify(m), t = performance.now();
-  if (key === sent) return;
+  // Online the same news goes again now and then, so this screen and the server stay in step.
+  if (key === sent && !(view.ahead && view.live && t - sentAt > 400)) return;
   if (!now && t - sentAt < 33 && b === sendInput.b) return;
-  const fresh = b & ~(sendInput.b ?? 0); sent = key; sentAt = t; sendInput.b = b; net.send(m);
+  const fresh = b & ~(sendInput.b ?? 0); sent = key; sentAt = t; sendInput.b = b; if (view.ahead) m.q = view.ahead.press(m.x, m.z, b); net.send(m);
   // Your own fighter moves on the press itself; the rules confirm it a moment later.
   if (fresh && room?.phase === 'play' && !menuOpen) { view.press(b, fresh, wx, wz); const r = view.rows.get(me); if (r && ((fresh & BTN.power && r.cd > 0) || false)) notReady(H?.pw); if (r?.arm === 2 && fresh & BTN.arm) notReady(H?.ws, T.arm); }
 }
@@ -626,12 +688,12 @@ function touchUi() {
   const nub = h('i'), ring = h('div.stick', {}, nub), zone = h('div.zone', {}, ring); ring.style.bottom = '80px'; let cx, cy, calm = 0, up = false;
   const pulse = bit => { touchB |= bit; sendInput(true); setTimeout(() => { touchB &= ~bit; sendInput(true); }, 90); };
   const mv = e => {
-    let x = (e.clientX - cx) / 52, y = (e.clientY - cy) / 52; const l = Math.hypot(x, y), t = performance.now(); if (l > 1) { x /= l; y /= l; }
+    const p = spot(e); let x = (p.x - cx) / 52, y = (p.y - cy) / 52; const l = Math.hypot(x, y), t = performance.now(); if (l > 1) { x /= l; y /= l; }
     // A quick flick upwards jumps; pushing up slowly just walks.
     if (l < 0.35) { calm = t; up = false; } else if (!up && y < -0.75 && l > 0.85) { up = true; if (t - calm < 150) pulse(BTN.up); }
     stick.x = l < 0.2 ? 0 : x; stick.y = l < 0.2 ? 0 : y; nub.style.transform = `translate(${x * 40}px,${y * 40}px)`;
   };
-  zone.addEventListener('pointerdown', e => { stick.id = e.pointerId; zone.setPointerCapture(e.pointerId); const r = zone.getBoundingClientRect(); cx = e.clientX; cy = e.clientY; ring.style.cssText = `left:${cx - r.left}px;top:${cy - r.top}px;bottom:auto`; mv(e); });
+  zone.addEventListener('pointerdown', e => { stick.id = e.pointerId; zone.setPointerCapture(e.pointerId); const r = rect(zone); ({ x: cx, y: cy } = spot(e)); ring.style.cssText = `left:${cx - r.left}px;top:${cy - r.top}px;bottom:auto`; mv(e); });
   zone.addEventListener('pointermove', e => e.pointerId === stick.id && mv(e));
   for (const n of ['pointerup', 'pointercancel']) zone.addEventListener(n, () => { stick.x = stick.y = 0; nub.style.transform = ''; });
   // Four buttons and a small one. bits: what it holds down. tap: what a quick tap does as well.
@@ -656,43 +718,47 @@ function loop(now) {
   if (!view.paused) net?.tick(ms / 1000); sendInput(false);
   view.frame(ms / 1000); view.watch(ms); updateHud(); holdTick(); emoteTick();
 }
-// Phones and tablets play in landscape, filling the screen. Nothing starts until they do.
-const PHONE = matchMedia('(pointer:coarse)').matches && matchMedia('(hover:none)').matches;
+// Phones and tablets play in landscape, filling the screen. One tap does it all: full screen, then the screen turned by the browser,
+// or by us where the browser can't (see turn.js). Turning the phone by hand works at any moment too.
+const PHONE = matchMedia('(pointer:coarse)').matches && (matchMedia('(hover:none)').matches || /Android|iP(hone|ad|od)/.test(navigator.userAgent)), UPRIGHT = matchMedia('(orientation:portrait)');
 const isFull = () => !!(document.fullscreenElement ?? document.webkitFullscreenElement) || matchMedia('(display-mode:fullscreen)').matches || matchMedia('(display-mode:standalone)').matches || navigator.standalone;
-let entered = false, ready = false;
+let entered = false, entering = false, noFull = !goFull || NATIVE;
+// Some browsers never answer these requests, so nothing may wait for them for long. True if it worked in time.
+const within = (ms, ask) => Promise.race([(async () => ask())().then(() => true, () => false), new Promise(r => setTimeout(r, ms, false))]);
+const typing = () => document.activeElement?.tagName === 'INPUT'; // the keyboard changes the page's shape; the phone hasn't moved
+const level = () => { if (PHONE && entered && !entering && !typing()) turn(UPRIGHT.matches); };
 function gate() {
-  if (!PHONE || !ready) return; // the loading screen is fine either way up
-  const el = $('#gate'), tall = matchMedia('(orientation:portrait)').matches, full = isFull(), need = tall || !entered || (goFull && !full);
+  if (!PHONE || !entered || entering) return; level();
+  const el = $('#gate'), need = !noFull && !isFull();
   if (need && el.hidden && screen === 'fight' && !menuOpen) pause(true);
   if (need) document.querySelector('dialog')?.close(); // dialogs sit above everything, even this
-  el.hidden = !need; el.classList.toggle('tall', tall); $('#ui').inert = need;
-  el.querySelector('b').textContent = tall ? 'Turn your phone sideways' : 'Tap to play';
-  el.querySelector('span').textContent = tall ? 'MSA Yodha plays in landscape.' : goFull ? 'It will fill your whole screen.' : 'For a bigger picture on iPhone, use Share, then Add to Home Screen.';
+  el.hidden = !need; $('#ui').inert = need;
 }
-const enter = async () => {
-  unlock();
-  if (goFull && !isFull()) try { await goFull.call(root, { navigationUI: 'hide' }); entered = true; } catch { if (!matchMedia('(orientation:portrait)').matches) { entered = true; $('#gate').hidden = true; $('#ui').inert = false; return; } }
-  // Where the browser allows it this also turns the picture for people with rotation lock on.
-  try { await globalThis.screen.orientation.lock('landscape'); } catch {}
-  if (!matchMedia('(orientation:portrait)').matches) entered = true;
+async function enter() {
+  if (entering) return; entered = entering = true; unlock(); $('#gate').hidden = true; $('#ui').inert = false;
+  try {
+    // A browser that won't fill the screen is asked once, and never holds up the game.
+    if (!noFull && !isFull()) { await within(1200, () => goFull.call(root, { navigationUI: 'hide' })); if (!isFull()) noFull = true; }
+    if (UPRIGHT.matches && await within(900, () => globalThis.screen.orientation.lock('landscape'))) for (let i = 0; i < 6 && UPRIGHT.matches; i++) await new Promise(r => setTimeout(r, 60));
+  } finally { entering = false; }
   gate();
-};
+}
 $('#gate').addEventListener('click', enter);
 for (const n of ['fullscreenchange', 'webkitfullscreenchange']) document.addEventListener(n, () => setTimeout(gate, 60));
-matchMedia('(orientation:portrait)').addEventListener('change', () => setTimeout(gate, 60));
+UPRIGHT.addEventListener('change', () => setTimeout(gate, 60)); addEventListener('focusout', () => setTimeout(level, 400));
 
 async function boot() {
-  gate();
+  if (PHONE) sideways().catch(() => {});
   const bar = $('#load .meter b'), pct = $('#load em'), doing = $('#load p'), tip = $('#load q'), to = (k, t) => { bar.style.transform = `scaleX(${k})`; pct.textContent = `${Math.round(k * 100)}`; if (t) doing.textContent = t; };
   const tips = PHONE ? ['Block at the last moment to parry. It opens them up.', 'Tap Block to roll away. Hold it to block.', 'Flick the stick up to jump.', 'Grab beats blocking. Caught? Tap Block fast to slip out.', 'Weapons stay out for as long as you like.'] : ['Press Shift at the last moment to parry. It opens them up.', 'Space rolls you out of trouble.', 'Hold C and high punches go over your head.', 'I grabs and throws. It beats blocking. Caught? Hit Space fast to slip out.', 'Q takes your weapon out, for as long as you like.'];
   let ti = Math.random() * tips.length | 0; const turn = () => { tip.textContent = tips[ti++ % tips.length]; }; turn(); const tt = setInterval(turn, 3500);
   try {
     if (!document.createElement('canvas').getContext('webgl2')) throw new Error('webgl');
     // While someone reads the first screen, only download. Building the fighters behind it would make every tap and scroll stick.
-    if (!$('#welcome').hidden) { (async () => { for (const n of ['male', 'female', 'hair', 'anims1', 'anims2']) await (await fetch(`models/${n}.glb`)).arrayBuffer(); })().catch(() => {}); await window.welcome; }
+    if (!$('#welcome').hidden) { (async () => { for (const n of ['male.glb', 'female.glb', 'hair.glb', 'moves.bin']) await (await fetch(`models/${n}`)).arrayBuffer(); })().catch(() => {}); await window.welcome; }
     await Promise.all([loadFighters(k => to(k * 0.7)), document.fonts.load('italic 800 40px "Barlow Condensed"')]);
     const paint = () => new Promise(r => { requestAnimationFrame(() => setTimeout(r)); setTimeout(r, 120); });
-    to(0.74, 'Lighting the arena'); await paint(); view = new View($('#c')); to(0.84, 'Warming up'); await paint(); await view.warm(); to(0.95); await paint(); faces = view.portraits(); hooks();
+    to(0.74, 'Lighting the arena'); await paint(); view = new View($('#c')); to(0.84, 'Warming up'); await paint(); await view.warm(store.char); to(0.97); hooks();
     $('#c').addEventListener('webglcontextlost', e => { e.preventDefault(); flash('Graphics stopped. Reloading…'); setTimeout(() => location.reload(), 1200); });
   } catch (e) {
     console.error(e); clearInterval(tt); tip.remove(); pct.remove(); $('#load p').textContent = e.message === 'webgl' ? 'Your browser can’t run 3D graphics. Try a recent Chrome, Edge or Firefox, with hardware acceleration switched on.' : 'The game couldn’t load. Check your connection, then refresh the page.'; $('#load .meter').remove(); return;
@@ -701,11 +767,11 @@ async function boot() {
   setMusic(1); unlock(); home(invite);
   if (seat && seat.code === invite) net = online({ t: 'join', ...seat, name: store.name, char: store.char });
   view.frame(0.016); to(1); doing.textContent = 'Ready'; clearInterval(tt);
-  if (PHONE) { const L = $('#load'); L.classList.add('ready'); doing.textContent = 'Tap to start'; await new Promise(r => L.addEventListener('click', r, { once: true })); sfx('pick'); ready = true; await enter(); }
+  if (PHONE) { const L = $('#load'); L.classList.add('ready'); doing.textContent = 'Tap to start'; await new Promise(r => L.addEventListener('click', r, { once: true })); sfx('pick'); enter(); }
   $('#load').classList.add('done'); setTimeout(() => $('#load').remove(), 900); requestAnimationFrame(loop);
   // An installed game on a computer gets the other arenas ready while nobody is fighting, so changing map is instant. Everyone else fetches only the one they need.
   if (!PHONE && APP()) (async () => { for (const k of Object.keys(MAPS)) { await new Promise(r => setTimeout(r, 900)); while (screen === 'fight') await new Promise(r => setTimeout(r, 1000)); await view.stage.load(k).catch(() => {}); } })();
-  setTimeout(keepOffline, 2500);
+  view.rest(() => screen === 'fight'); setTimeout(keepOffline, 2500);
   window.game = { get view() { return view; }, get room() { return room; }, get net() { return net; }, get me() { return me; } };
 }
 boot();

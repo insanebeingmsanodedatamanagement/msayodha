@@ -23,6 +23,9 @@ function sign(text, color, w = 512, h = 160) {
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
 }
 
+// Scenery never moves, so where each piece is gets worked out once instead of for every picture.
+const still = g => { g.updateMatrixWorld(true); g.traverse(o => { o.matrixAutoUpdate = false; }); };
+
 export class Stage {
   constructor(scene, renderer) {
     this.scene = scene; this.time = 0; this.flash = 0; this.dim = 1; this.dimTo = 1;
@@ -42,10 +45,10 @@ export class Stage {
     // The skyline is too far off to shift much, so photograph it once and use that as the backdrop:
     // same look for a fraction of the work. The signs stay real because they're close enough to notice.
     const others = [...scene.children, ...this.root.children].filter(o => o !== scene && o !== this.skyMesh && o !== this.cityMesh && o.visible); others.forEach(o => { o.visible = false; });
-    const rt = new THREE.WebGLCubeRenderTarget(1536, { colorSpace: THREE.SRGBColorSpace }), cc = new THREE.CubeCamera(1, 320, rt);
+    const rt = new THREE.WebGLCubeRenderTarget(Math.min(innerWidth, innerHeight) < 600 ? 1024 : 1536, { colorSpace: THREE.SRGBColorSpace }), cc = new THREE.CubeCamera(1, 320, rt);
     cc.position.set(0, 1.5, 0); cc.update(renderer, this.root);
     others.forEach(o => { o.visible = true; }); this.skyMesh.visible = this.cityMesh.visible = false; this.root.background = rt.texture;
-    this.sets.roof = { g: scene, env, bg: rt.texture };
+    this.sets.roof = { g: scene, env, bg: rt.texture }; still(scene); this.mirror.matrixAutoUpdate = true;
     this.motes = motes(this.u); this.motes.visible = false; this.root.add(this.motes);
   }
 
@@ -54,7 +57,7 @@ export class Stage {
     return this.sets[k] ? Promise.resolve(this.sets[k]) : (this.wait ??= {})[k] ??= (async () => {
       let pm; const s = await buildMap(k, { mir: this.mir, shared: this.u, tFloor: this.tFloor, pmrem: () => pm = new THREE.PMREMGenerator(this.r) }); pm.dispose();
       for (const t of s.textures) { this.r.initTexture(t); await new Promise(r => setTimeout(r, 30)); }
-      s.bg = null; await this.compile?.(s.g); return this.sets[k] = s;
+      s.bg = null; still(s.g); await this.compile?.(s.g); return this.sets[k] = s;
     })().catch(e => { delete this.wait[k]; throw e; });
   }
   // Show an arena, once it's ready. The latest request wins.
@@ -259,6 +262,9 @@ export class Stage {
     for (let i = 1; i < this.signs.length; i++) this.signs[i].color.setScalar(1.9 * this.dim);
   }
 
+  // Shadows a level draws that no material has been built for yet, and switching them on.
+  needs(tier) { return tier >= 1 && !this.key.castShadow || tier >= 3 && !this.warm.castShadow; }
+  allow(tier) { if (tier >= 1) this.key.castShadow = true; if (tier >= 3) this.warm.castShadow = true; }
   quality(tier) {
     const hi = tier >= 2;
     this.mirror.visible = hi; this.uMirror.value = this.mir.uMirK.value = hi ? 1 : 0;

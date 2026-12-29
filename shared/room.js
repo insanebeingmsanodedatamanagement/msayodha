@@ -1,6 +1,7 @@
 // One room: who's in it, the settings, and the run of rounds. It has no idea about sockets,
 // so the server runs it for online rooms and the browser runs it directly for CPU fights.
 import { Fight, CHARS, BTN, think } from './fight.js';
+import { tell } from './ahead.js';
 
 export const MAX = 6;
 export const DT = 1 / 60;
@@ -12,9 +13,9 @@ const SKILL = { easy: 0.08, normal: 0.5, hard: 1 };
 const TALK = {"baba":3.14,"doll":2.27,"ember":2.07,"frost":1.19,"hex":1.88,"msa":2.75,"reaver":1.31,"ronin":2.07,"shade":1.39,"titan":1.23,"volt":1.3};
 export const LINE_AT = n => n > 3 ? 0.25 : 0.55, SPEAKS = (i, n) => n < 4 || i === 0 || i === n - 1, entrance = (c, n, i = 0) => Math.max(n > 3 ? 1.9 : n > 2 ? 2.6 : 3.1, SPEAKS(i, n) ? LINE_AT(n) + (TALK[c] ?? 1) + 0.45 : 0);
 export const BACK = 32; // seconds from the end of a match until everyone is back in the room: closing scenes, then the results
-const INTRO = fs => 0.9 + fs.reduce((s, f, i) => s + entrance(f.char, fs.length, i), 0), GO = 1.6, GRACE = 20;
+const INTRO = fs => 0.9 + fs.reduce((s, f, i) => s + entrance(f.char, fs.length, i), 0), GO = 1.6, GRACE = 90;
 // Online pauses: anyone may stop the fight, but only so often and only for so long.
-export const PAUSES = 5, PAUSE = 60, COUNT = 3, WAIT = 20;
+export const PAUSES = 5, PAUSE = 60, COUNT = 3, WAIT = 40; // WAIT: how long a match stands still for someone whose internet has gone
 // How many times a match waits for the same person's internet before going on without them.
 export const WAITS = 3;
 const COOL = 1.5;
@@ -27,11 +28,12 @@ export const cleanName = n => String(n ?? '').replace(/[\p{C}\s]+/gu, ' ').trim(
 
 export class Room {
   // out(playerId | null, message): null means everyone.
-  constructor({ code = '', out, rng = Math.random, snapEvery = 2, settings = {}, practice = false }) {
-    Object.assign(this, { code, out, rng, snapEvery, practice, dummy: 'stand' });
+  // tally(list): told after every round between real players who all stayed: [fighter, won], for the balance numbers.
+  constructor({ code = '', out, tally, rng = Math.random, snapEvery = 2, settings = {}, practice = false }) {
+    Object.assign(this, { code, out, tally, rng, snapEvery, practice, dummy: 'stand' });
     this.players = new Map();
     this.settings = { mode: 'ffa', wins: 2, bots: 1, skill: 'normal', map: 'roof', weapons: true, ...settings }; this.map = 'roof';
-    this.phase = 'lobby'; this.host = null; this.left = 0; this.n = 0; this.ticks = 0; this.time = 0; this.joins = 0; this.paused = false; this.hold = null; this.cool = 0; this.gone = [];
+    this.phase = 'lobby'; this.host = null; this.left = 0; this.n = 0; this.ticks = 0; this.time = 0; this.joins = 0; this.paused = false; this.hold = null; this.cool = 0; this.gone = []; this.past = new Map(); this.match = 0;
     this.syncBots();
   }
 
@@ -69,10 +71,23 @@ export class Room {
     return id;
   }
 
+  // Is there still a place for whoever holds this token? For the "Rejoin" button: which part of the match it is, and how long the others will wait.
+  place(token) {
+    const p = this.humans().find(q => q.token === token); if (!p && !this.past.has(token)) return null;
+    return { busy: this.busy, left: p && !p.left && this.hold?.wait && !this.hold.back ? Math.ceil(this.hold.left) : 0, next: !p || !!p.left };
+  }
+  // Someone whose place was given up while they were away gets their name, fighter and rounds back.
+  comeBack(token) {
+    const o = this.past.get(token); if (!o) return null; const id = this.add(o.name, token, o.char); if (id === null) return null; this.past.delete(token);
+    const p = this.players.get(id); if (o.match === this.match) { p.wins = o.wins; p.pauses = o.pauses; p.waited = o.waited; } this.sendRoom(); return id;
+  }
+
   rejoin(token) {
     const p = this.humans().find(q => q.token === token);
     if (!p) return null;
-    p.on = true; p.gone = 0; const out = p.left; p.left = false;
+    // Nobody at all was here: don't drop them into a fight that starts moving at once.
+    if (this.busy && this.code && this.empty && !this.hold) { this.paused = true; this.hold = { by: p.id, left: WAIT, back: 0, wait: true }; }
+    p.on = true; p.quit = false; p.gone = 0; const out = p.left; p.left = false;
     if (this.busy) this.note(out ? `${p.name} is back, and fights again next round.` : `${p.name} is back.`, p.id);
     this.waitOn();
     if (p.hosted || !this.players.get(this.host)?.on) this.host = p.id; // a short drop doesn't cost anyone their room
@@ -93,7 +108,7 @@ export class Room {
   drop(id, forGood) {
     const p = this.players.get(id);
     if (!p || p.bot) return;
-    p.on = p.ready = p.wants = false; p.in = { x: 0, z: 0, b: 0 }; p.latch = 0; p.gone = forGood ? GRACE : 0;
+    p.on = p.ready = p.wants = false; p.in = { x: 0, z: 0, b: 0 }; p.latch = 0; p.gone = forGood ? GRACE : 0; p.quit = !!forGood;
     const rest = this.humans().filter(q => q.on);
     if (this.host === id) { this.host = rest[0]?.id ?? null; p.hosted = !forGood; }
     if (this.busy && this.code) {
@@ -111,12 +126,12 @@ export class Room {
     if (p.left) return; p.left = true; this.g?.leave(p.id); this.note(`${p.name} left the match.`, p.id);
   }
   // Still waiting for somebody? If not, count everyone back in.
-  waitOn() { if (!this.hold?.wait) return; const p = this.humans().find(q => !q.on && !q.left); if (p) this.hold.by = p.id; else this.countIn(); }
+  waitOn() { if (!this.hold?.wait) return; const p = this.humans().find(q => !q.on && !q.left); if (p) { this.hold.by = p.id; this.hold.back = 0; } else this.countIn(); }
 
   // Players who are gone lose their place between rounds, never in the middle of one. Their names stay on show in the room.
   reap(between) {
     if (this.phase !== 'lobby' && !between) return; // the closing scene still needs everyone who fought
-    for (const p of this.humans()) if (!p.on && (p.left || p.gone >= GRACE)) { this.players.delete(p.id); if (this.code && !p.left && !p.told) this.note(`${p.name} left the room.`); if (this.code) this.gone = [...this.gone.filter(g => g.name !== p.name), { name: p.name, char: p.char }].slice(-4); }
+    for (const p of this.humans()) if (!p.on && (p.left || p.gone >= GRACE)) { this.players.delete(p.id); if (this.code && !p.quit) { this.past.set(p.token, { name: p.name, char: p.char, wins: p.wins, pauses: p.pauses, waited: p.waited, match: this.match }); if (this.past.size > 12) this.past.delete(this.past.keys().next().value); } if (this.code && !p.left && !p.told) this.note(`${p.name} left the room.`); if (this.code) this.gone = [...this.gone.filter(g => g.name !== p.name), { name: p.name, char: p.char }].slice(-4); }
     if (this.phase === 'lobby') this.syncBots();
   }
 
@@ -172,6 +187,7 @@ export class Room {
       if (!Number.isFinite(x) || !Number.isFinite(z)) return;
       p.latch |= b & ~p.in.b; // so a tap shorter than a tick still counts
       p.in = { x: Math.max(-1, Math.min(1, x)), z: Math.max(-1, Math.min(1, z)), b };
+      p.q = Number.isSafeInteger(m.q) ? m.q : 0; p.qa = 0; // which press this was, so their screen knows what has been heard
     } else if (m.t === 'char' && host && lobby && this.players.get(m.id)?.bot && Object.hasOwn(CHARS, String(m.v))) {
       this.players.get(m.id).char = m.v; this.sendRoom();
     } else if (m.t === 'char' && m.id === undefined && (lobby || this.phase === 'final') && Object.hasOwn(CHARS, String(m.v))) {
@@ -198,19 +214,20 @@ export class Room {
       this.syncBots(); this.sendRoom();
     } else if (host && m.t === 'start' && (lobby || this.phase === 'final')) {
       if (this.waiting().length) return this.sendRoom();
-      if (!lobby) { this.phase = 'lobby'; this.reap(); }
+      // A new match never starts with somebody who isn't there. They can still come back into the room.
+      for (const q of this.humans()) if (!q.on) q.gone = GRACE; this.phase = 'lobby'; this.reap();
       if (this.blocker()) return this.sendRoom();
       for (const q of this.players.values()) { q.wins = 0; q.pauses = PAUSES; q.waited = 0; q.st = null; q.ready = q.wants = false; }
-      this.gone = []; this.n = 0; this.cool = 0;
+      this.gone = []; this.n = 0; this.cool = 0; this.match++;
       const all = Object.keys(MAPS), other = all.filter(k => k !== this.map);
       this.map = s.map === 'random' ? other[this.rng() * other.length | 0] : s.map;
       this.nextRound();
     } else if (m.t === 'emote') {
       if (!Object.hasOwn(EMOTES, String(m.v)) || p.left || this.paused || this.phase === 'intro' || (this.phase === 'play' && this.g?.cine) || this.time < (p.quiet ?? 0)) return;
       p.quiet = this.time + EMOTE_GAP; this.out(null, { t: 'emote', id, v: m.v });
-    } else if (m.t === 'skip' && this.phase === 'intro' && this.n === 1 && !this.paused && this.left > 1) {
+    } else if (m.t === 'skip' && this.phase === 'intro' && this.n === 1 && !this.paused && this.left > 1.5) {
       // Everyone here has to want to skip the entrances.
-      p.skip = true; if (this.humans().every(q => q.skip || !q.on)) { this.left = 0.9; this.out(null, { t: 'skip' }); this.sendRoom(); }
+      p.skip = true; if (this.humans().every(q => q.skip || !q.on)) { this.left = 1.4; this.out(null, { t: 'skip' }); this.sendRoom(); }
     } else if (m.t === 'pause') { this.pause(p, !!m.v);
     } else if (host && m.t === 'restart' && this.busy) {
       this.toLobby(); for (const q of this.humans()) q.ready = true; this.handle(id, { t: 'start' });
@@ -243,6 +260,7 @@ export class Room {
     const won = [...this.players.values()].filter(p => w !== null && this.team(p) === w);
     for (const p of won) p.wins++;
     this.winners = won.map(p => p.id);
+    const all = [...this.players.values()].filter(p => this.g.by[p.id]); if (w !== null && all.length > 1 && all.every(p => !p.bot && !p.left && p.on)) this.tally?.(all.map(p => [this.g.by[p.id].char, this.team(p) === w]));
     // Nobody left to fight: whoever stayed has won the match.
     if (won.length && (won.some(p => p.wins >= this.settings.wins) || this.blocker())) { this.phase = 'final'; this.left = BACK; this.reap(); this.sendRoom(); } else this.nextRound();
   }
@@ -290,8 +308,9 @@ export class Room {
         else { inputs[p.id] = { ...p.in, p: p.latch }; p.latch = 0; }
       }
       g.step(DT, inputs);
-      // News goes out at once.
-      if (this.ticks % this.snapEvery === 0 || g.ev.length || g.over) this.out(null, { t: 's', k: Math.round(this.time * 1000), s: g.snap() });
+      for (const p of this.players.values()) p.qa = (p.qa ?? 0) + 1;
+      // News goes out at once. Online, each player also hears exactly how their own fighter is doing.
+      if (this.ticks % this.snapEvery === 0 || g.ev.length || g.over) { if (this.code) for (const p of this.players.values()) if (!p.bot && p.on && g.by[p.id]) this.out(p.id, tell(g, g.by[p.id], p.q ?? 0, p.qa)); this.out(null, { t: 's', k: Math.round(this.time * 1000), s: g.snap() }); }
       if (g.over) this.endRound();
     }
   }

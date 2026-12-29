@@ -200,4 +200,10 @@ export const HOLSTER = {
 export const windKey = () => { const g = new THREE.Group(), t = new THREE.Group(), m = std('#9a7434', 0.35, 0.9), put = (geo, x, y, z) => { const q = new THREE.Mesh(geo, m); q.position.set(x, y, z); q.castShadow = true; t.add(q); }; put(new THREE.CylinderGeometry(0.011, 0.011, 0.13, 10).rotateX(Math.PI / 2), 0, 0, -0.05); for (const s of [-1, 1]) put(new THREE.TorusGeometry(0.036, 0.011, 7, 20), s * 0.04, 0, -0.12); g.add(t); return g; };
 // The whip's chain, wound up on the hip.
 export const coil = color => { const g = new THREE.Group(); for (const [r, y, z] of [[0.062, 0, 0], [0.056, -0.008, 0.012], [0.066, 0.006, -0.012]]) { const m = new THREE.Mesh(new THREE.TorusGeometry(r, 0.009, 6, 22), std('#241a18', 0.4, 0.8, { emissive: color, emissiveIntensity: 0.35 })); m.position.set(0, y, z); g.add(m); } return g; };
-export const strips = char => TAILS[char]().map(o => new Strip(o));
+// All of one fighter's cloth is a single mesh: each strip moves its own part of it.
+export const strips = char => {
+  const all = TAILS[char]().map(o => new Strip(o)), g = new THREE.BufferGeometry(), sum = all.reduce((n, t) => n + t.pos.length, 0), pos = new Float32Array(sum), nor = new Float32Array(sum), col = new Float32Array(sum), idx = []; let at = 0;
+  for (const t of all) { const n = t.pos.length; col.set(t.geo.attributes.color.array, at); for (const i of t.geo.index.array) idx.push(i + at / 3); t.geo.dispose(); t.pos = pos.subarray(at, at + n); t.nor = nor.subarray(at, at + n); at += n; }
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3).setUsage(THREE.DynamicDrawUsage)); g.setAttribute('normal', new THREE.BufferAttribute(nor, 3).setUsage(THREE.DynamicDrawUsage)); g.setAttribute('color', new THREE.BufferAttribute(col, 3)); g.setIndex(idx);
+  const { mesh } = all[0]; mesh.geometry = g; for (const t of all) { t.geo = g; t.mesh = mesh; } return all;
+};

@@ -81,10 +81,14 @@ export function speak(id, char, key, vol = 1, delay = 0) {
 }
 // The announcer: his own channel, over everything, one call at a time.
 let calling = null;
-export function announce(key, delay = 0) {
-  const cut = TAPE.ann?.[key], said = tapes.ann?.buf; if (!said || muted || !cut || ac.state !== 'running') return; const t = ac.currentTime + delay; if (calling && calling.end > t) calling.g.gain.setTargetAtTime(0, t, 0.03);
-  const s = ac.createBufferSource(), g = ac.createGain(), w = ac.createGain(); s.buffer = said; g.gain.value = 1.6; w.gain.value = 0.35; s.connect(g).connect(mouth); g.connect(w).connect(room); s.start(t, cut[0], cut[1]); calling = { end: t + cut[1], g, key };
-  duck.gain.cancelScheduledValues(t); duck.gain.setTargetAtTime(0.35, t, 0.03); duck.gain.setTargetAtTime(1, t + cut[1], 0.25);
+// soft: a small call, which never talks over another one. Says whether it was made.
+export function announce(key, delay = 0, soft = false) {
+  const cut = TAPE.ann?.[key], said = tapes.ann?.buf; if (muted || !cut || ac?.state !== 'running') return;
+  if (!said) { const asked = ac.currentTime; fetchVoice('ann').then(b => { const late = ac.currentTime - asked; if (b && late < delay + 0.8) announce(key, Math.max(0, delay - late)); }); return; } // still on its way
+  const t = ac.currentTime + delay; if (soft && calling?.end > t) return false; if (calling && calling.end > t) calling.g.gain.setTargetAtTime(0, t, 0.09);
+  const s = ac.createBufferSource(), g = ac.createGain(), w = ac.createGain(); s.buffer = said; g.gain.value = 1.6; w.gain.value = 0.12; /* the hall is already in the recording */ s.connect(g).connect(mouth); g.connect(w).connect(room); s.start(t, cut[0], cut[1]); calling = { end: t + cut[1], g, key };
+  duck.gain.cancelScheduledValues(t); duck.gain.setTargetAtTime(0.35, t, 0.03); duck.gain.setTargetAtTime(1, t + cut[1] * 0.6, 0.3); // the echo may fade under the fight
+  return true;
 }
 export const lineLength = (char, key) => TAPE[char]?.[key]?.[1] ?? 0;
 export const talkingNow = () => Object.values(spoke).some(v => v.rank === 2.5 && v.end > ac.currentTime);

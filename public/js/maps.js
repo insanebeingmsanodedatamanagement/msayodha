@@ -304,12 +304,14 @@ export function motes(shared) {
   m.frustumCulled = false; m.renderOrder = 4; return m;
 }
 
+// Lets the screen draw between two heavy steps.
+const pause = () => new Promise(r => setTimeout(r, 20));
 // Fetches and builds one arena. Returns its scenery and the light it gives off.
 export async function buildMap(k, { shared, tFloor, pmrem, mir }) {
   const look = LOOKS[k], g = new THREE.Group();
   const [photo, hdr, s] = await Promise.all([image(`maps/${look.photo}.webp`, ...(small ? [2048, 1024] : [])), new HDRLoader().loadAsync(`maps/${look.photo}.hdr`), surface(look.ground), BUILD[k](g, shared)]);
   photo.colorSpace = THREE.SRGBColorSpace; photo.generateMipmaps = false; photo.minFilter = THREE.LinearFilter; photo.wrapS = THREE.RepeatWrapping; photo.anisotropy = 1;
-  const ball = new THREE.SphereGeometry(75, 96, 48), sky = new THREE.Mesh(ball, skyMaterial(look, photo, shared)); sky.frustumCulled = false; sky.renderOrder = 10; const floor = ground(look, s, shared, tFloor, mir); g.add(sky, floor);
+  const ball = new THREE.SphereGeometry(75, 96, 48), sky = new THREE.Mesh(ball, skyMaterial(look, photo, shared)); sky.frustumCulled = false; sky.renderOrder = 10; await pause(); const floor = ground(look, s, shared, tFloor, mir); g.add(sky, floor); await pause();
   // The light comes from the same photo, with the sun at its real strength.
   hdr.minFilter = hdr.magFilter = THREE.LinearFilter; const m = skyMaterial({ ...look, lift: 0.001, aurora: 0, moon: 0, gain: k === 'haveli' ? 2.2 : 1 }, hdr, { uTime: { value: 0 }, uFlash: { value: 0 }, uDim: { value: 1 } }); m.uniforms.uHot.value = 0;
   m.vertexShader = 'varying vec3 vD; void main(){ vD = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }'; m.fragmentShader = m.fragmentShader.replace('gl_FragColor =', 'c = min(c, vec3(30.)); gl_FragColor =');

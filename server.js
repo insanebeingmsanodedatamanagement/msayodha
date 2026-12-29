@@ -3,19 +3,20 @@ import os from 'node:os';
 import path from 'node:path';
 import { createHash, randomInt, randomUUID } from 'node:crypto';
 import { readFile, readdir, stat } from 'node:fs/promises';
-import { gzip } from 'node:zlib';
+import { brotliCompress, constants, gzip } from 'node:zlib';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { Room, DT } from './shared/room.js';
 import { ratings } from './ratings.js';
+import { fighters } from './fighters.js';
 
 const lanIp = () => {
   const all = Object.entries(os.networkInterfaces()).filter(([n]) => !/vEthernet|VirtualBox|VMware|WSL|Loopback|Tailscale/i.test(n)).flatMap(([, a]) => a).filter(a => a.family === 'IPv4' && !a.internal && !a.address.startsWith('169.254.'));
   return (all.find(a => a.address.startsWith('192.168.')) ?? all[0])?.address;
 };
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
-const TYPES = { '.glb': 'model/gltf-binary', '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.woff2': 'font/woff2', '.svg': 'image/svg+xml', '.webp': 'image/webp', '.png': 'image/png', '.jpg': 'image/jpeg', '.hdr': 'application/octet-stream', '.mp3': 'audio/mpeg', '.webmanifest': 'application/manifest+json' };
+const TYPES = { '.bin': 'application/octet-stream', '.glb': 'model/gltf-binary', '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.woff2': 'font/woff2', '.svg': 'image/svg+xml', '.webp': 'image/webp', '.png': 'image/png', '.jpg': 'image/jpeg', '.hdr': 'application/octet-stream', '.mp3': 'audio/mpeg', '.webmanifest': 'application/manifest+json' };
 const MOUNTS = { '/shared/': 'shared', '/lib/three/': 'node_modules/three/build', '/lib/addons/': 'node_modules/three/examples/jsm', '/lib/post/': 'node_modules/postprocessing/build', '/': 'public' };
 const LETTERS = 'BCDFGHJKLMNPQRSTVWXZ'; // no vowels, so codes never spell anything
 const MAX_ROOMS = 500, EMPTY_MS = 600_000, MAX_CLIENTS = 3000, IDLE_MS = 120_000;
@@ -42,7 +43,9 @@ async function safety(req) {
   };
 }
 
-const gzipAsync = promisify(gzip), zipped = new Map();
+const gzipAsync = promisify(gzip), brotliAsync = promisify(brotliCompress), zipped = new Map();
+// Level 5 takes no longer than gzip and comes out about an eighth smaller.
+const squeeze = { gzip: b => gzipAsync(b), br: b => brotliAsync(b, { params: { [constants.BROTLI_PARAM_QUALITY]: 5, [constants.BROTLI_PARAM_LGWIN]: 22, [constants.BROTLI_PARAM_SIZE_HINT]: b.length } }) };
 // A file's tag comes from what's in it, not its date: hosts give every file a new date with each update, and everyone would download the whole game again.
 const tags = new Map();
 async function tagOf(file) { const { mtimeMs, size } = await stat(file), k = `${mtimeMs},${size}`, had = tags.get(file); if (had?.k === k) return had.tag; const tag = createHash('sha1').update(await readFile(file)).digest('hex').slice(0, 14); tags.set(file, { k, tag }); return tag; }
@@ -88,7 +91,7 @@ async function serve(req, res) {
     const head = { 'content-type': type, 'cache-control': 'no-cache', etag, vary: 'accept-encoding' };
     if (req.headers['if-none-match'] === etag) { res.writeHead(304, head).end(); return; }
     // Compress once and keep it: the 3D library and models shrink a lot.
-    let body = zipped.get(file + etag);
+    const takes = req.headers['accept-encoding'] ?? '', how = /\bbr\b/.test(takes) ? 'br' : /\bgzip\b/.test(takes) ? 'gzip' : null; let body = null;
     // Phones ask for music in pieces and won't play it otherwise.
     if (type === 'audio/mpeg') {
       const all = await readFile(file), m = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range ?? ''); head['accept-ranges'] = 'bytes'; head['cache-control'] = 'public, max-age=86400';
@@ -97,10 +100,8 @@ async function serve(req, res) {
       if (from > to) { res.writeHead(416, { 'content-range': `bytes */${all.length}` }).end(); return; }
       res.writeHead(206, { ...head, 'content-range': `bytes ${from}-${to}/${all.length}`, 'content-length': to - from + 1 }); res.end(req.method === 'HEAD' ? undefined : all.subarray(from, to + 1)); return;
     }
-    if (!body && !type.startsWith('image/') || type === 'image/svg+xml' && !body) { const k = file + etag, job = readFile(file).then(b => gzipAsync(b)); zipped.set(k, job); job.catch(() => zipped.delete(k)); body = job; }
-    body = await body;
-    if (body && /\bgzip\b/.test(req.headers['accept-encoding'] ?? '')) head['content-encoding'] = 'gzip';
-    else body = await readFile(file);
+    if (how && (!type.startsWith('image/') || type === 'image/svg+xml')) { const k = file + etag + how; body = zipped.get(k); if (!body) { zipped.set(k, body = readFile(file).then(squeeze[how])); body.catch(() => zipped.delete(k)); } head['content-encoding'] = how; }
+    body = await (body ?? readFile(file));
     res.writeHead(200, head);
     res.end(req.method === 'HEAD' ? undefined : body);
   } catch {
@@ -109,8 +110,8 @@ async function serve(req, res) {
   }
 }
 
-export function start(port = 0, { ratingsFile = path.join(ROOT, 'data/ratings.json') } = {}) {
-  const votes = ratings({ file: ratingsFile });
+export function start(port = 0, { ratingsFile = path.join(ROOT, 'data/ratings.json'), fightersFile = path.join(ROOT, 'data/fighters.json') } = {}) {
+  const votes = ratings({ file: ratingsFile }), book2 = fighters({ file: fightersFile });
   const rooms = new Map(); // code -> { room, socks: Map<playerId, ws>, emptyAt }
   const server = http.createServer({ requestTimeout: 30_000, headersTimeout: 10_000, maxHeaderSize: 8192 }, (req, res) => busy(req) ? res.writeHead(429, { 'content-type': 'text/plain', 'retry-after': '60' }).end('Too many requests. Wait a minute.') : req.url.startsWith('/api/') ? api(req, res).catch(() => { if (res.headersSent) res.destroy(); else res.writeHead(500).end(); }) : serve(req, res));
   // What each address has done in the last minute.
@@ -129,8 +130,11 @@ export function start(port = 0, { ratingsFile = path.join(ROOT, 'data/ratings.js
     const say = (code, m = {}) => res.writeHead(code, { 'content-type': 'application/json' }).end(JSON.stringify(m)); if (!ours(origin, req)) return say(403);
     if (u.pathname === '/api/live' && req.method === 'GET') return say(200, { ...await votes.live(u.searchParams.get('i'), who(req)), ...(playing() >= maxPlayers() ? { full: true } : {}) });
     if (u.pathname === '/api/bye' && req.method === 'POST') { votes.bye(u.searchParams.get('i')); req.resume(); return say(200); }
-    if (u.pathname !== '/api/rate' || req.method !== 'POST') return say(404);
+    if (u.pathname === '/api/fighters' && req.method === 'GET') return say(200, await book2.show());
+    const seatAsk = u.pathname === '/api/seat'; if (!seatAsk && u.pathname !== '/api/rate' || req.method !== 'POST') return say(404);
     let s = '', m = null; for await (const c of req) if ((s += c).length > 300) { say(413); req.destroy(); return; } try { m = JSON.parse(s); } catch { /* rubbish */ }
+    // Closed the game by accident? This says whether their place is still there. It gives nothing away without the secret token.
+    if (seatAsk) { const at = typeof m?.token === 'string' && rooms.get(String(m.code ?? ''))?.room.place(m.token); return say(200, at ? { ok: true, ...at } : { ok: false }); }
     const code = await votes.rate(m?.id, m?.stars, who(req)); say(code, code === 200 ? await votes.live(null) : {});
   }
   const allowed = ({ origin, req }, done) => {
@@ -148,7 +152,7 @@ export function start(port = 0, { ratingsFile = path.join(ROOT, 'data/ratings.js
     do code = Array.from({ length: 4 }, () => LETTERS[randomInt(LETTERS.length)]).join(''); while (rooms.has(code));
     const r = { socks: new Map(), emptyAt: 0 };
     r.room = new Room({
-      code,
+      code, tally: book2.add,
       out(id, m) {
         if (id !== null) { const ws = r.socks.get(id); if (ws) send(ws, m); return; }
         const s = JSON.stringify(m);
@@ -166,7 +170,7 @@ export function start(port = 0, { ratingsFile = path.join(ROOT, 'data/ratings.js
     const token = typeof m.token === 'string' && m.token.length < 64 ? m.token : null;
     let id = token && r.room.rejoin(token);
     if (typeof id !== 'number' && playing() >= maxPlayers()) { if (!r.socks.size && !r.room.players.size) rooms.delete(r.room.code); return send(ws, { t: 'err', msg: FULL }); }
-    let tk = token;
+    let tk = token; if (typeof id !== 'number' && token) id = r.room.comeBack(token);
     if (typeof id !== 'number') { tk = randomUUID(); id = r.room.add(m.name, tk, m.char); }
     if (id === null) return send(ws, { t: 'err', msg: 'That room is full.' });
     const old = r.socks.get(id);
@@ -261,18 +265,18 @@ export function start(port = 0, { ratingsFile = path.join(ROOT, 'data/ratings.js
   return new Promise((ok, no) => {
     server.once('error', no);
     server.listen(port, () => ok({
-      port: server.address().port, rooms, votes,
-      stop() { [loop, refill, listen, beat].forEach(clearInterval); for (const ws of wss.clients) ws.terminate(); wss.close(); server.close(); },
+      port: server.address().port, rooms, votes, tally: book2,
+      stop() { book2.save(); [loop, refill, listen, beat].forEach(clearInterval); for (const ws of wss.clients) ws.terminate(); wss.close(); server.close(); },
     }));
   });
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   // Hosts stop a server politely before an update; say goodbye so players reconnect to the new one.
-  const { port, stop, votes } = await start(Number(process.env.PORT) || 3000);
+  const { port, stop, votes, tally } = await start(Number(process.env.PORT) || 3000);
   // Whatever goes wrong with one visitor, everyone else keeps playing.
   for (const e of ['uncaughtException', 'unhandledRejection']) process.on(e, x => console.error(`${e}:`, x?.stack ?? x));
-  for (const s of ['SIGTERM', 'SIGINT']) process.once(s, () => { stop(); setTimeout(() => process.exit(0), 300); });
+  for (const s of ['SIGTERM', 'SIGINT']) process.once(s, () => { stop(); const end = () => process.exit(0); setTimeout(end, 4000); setTimeout(() => tally.save().then(end, end), 300); });
   console.log(`MSA Yodha is running\n  On this computer:  http://localhost:${port}`);
   if (!votes.lasting && process.env.RENDER) console.log('  Star ratings are switched off: to keep them, set SUPABASE_URL and SUPABASE_KEY (see README.md).');
   for (const a of Object.values(os.networkInterfaces()).flat()) if (a.family === 'IPv4' && !a.internal) console.log(`  On the same Wi-Fi: http://${a.address}:${port}`);

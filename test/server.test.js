@@ -101,3 +101,14 @@ test('rubbish messages in every phase never stop the server or the match', async
   const c = client(s.port); await c.open; w = c.next(m => m.t === 'joined'); c.send({ t: 'create', name: 'C' }); await w;
   assert.ok(s.rooms.has(code), 'the room is still running'); assert.ok(!('polluted' in {}));
 });
+
+test('closing the game by accident: the menu can ask for the place, and only the right token gets it', async t => {
+  const s = await start(); t.after(() => s.stop()); const a = client(s.port), b = client(s.port); await Promise.all([a.open, b.open]);
+  let w = a.next(m => m.t === 'joined'); a.send({ t: 'create', name: 'A' }); const { code } = await w; w = b.next(m => m.t === 'joined'); b.send({ t: 'join', code, name: 'B' }); const { token, id } = await w;
+  w = a.next(m => m.t === 'room' && m.players.some(p => p.ready)); b.send({ t: 'ready', v: true }); await w; w = a.next(m => m.t === 'room' && m.phase === 'intro'); a.send({ t: 'start' }); await w;
+  w = a.next(m => m.t === 'room' && m.paused); b.ws.terminate(); await w;
+  const ask = body => fetch(`http://localhost:${s.port}/api/seat`, { method: 'POST', body: JSON.stringify(body) }).then(r => r.json());
+  const at = await ask({ code, token }); assert.ok(at.ok && at.busy && at.left > 30 && !at.next);
+  for (const bad of [{ code, token: 'x' }, { code: 'ZZZZ', token }, { code }, {}, null, { code: {}, token: [] }]) assert.deepEqual(await ask(bad), { ok: false });
+  const c = client(s.port); await c.open; w = c.next(m => m.t === 'joined'); const live = a.next(m => m.t === 'room' && !m.paused); c.send({ t: 'join', code, token, name: 'B' }); assert.equal((await w).id, id); await live;
+});

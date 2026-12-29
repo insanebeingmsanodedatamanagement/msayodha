@@ -8,14 +8,14 @@ export const CHARS = {
   volt: { name: 'Vajra', mass: 1, hp: 112, speed: 4.5, dmg: 1.005, cd: 4.5, power: 'Arc Dash', ult: 'Thunderhead', style: 'Fast and in your face', color: '#58c7ff' },
   ember: { name: 'Jwala', mass: 0.92, hp: 106, speed: 4.1, dmg: 1.075, cd: 3.1, power: 'Fire Bolt', ult: 'Burnout', style: 'Hits from range', color: '#ff6b2c' },
   shade: { name: 'Saaya', mass: 0.9, hp: 100, speed: 4.8, dmg: 1.055, cd: 4.4, power: 'Blink Strike', ult: 'Lights Out', style: 'Appears behind you', color: '#b377ff' },
-  titan: { name: 'Parvat', mass: 1.3, hp: 130, speed: 3.5, dmg: 1.18, cd: 5.5, power: 'Ground Pound', ult: 'Faultline', style: 'Slow, tough, brutal', color: '#5fe39a' },
+  titan: { name: 'Parvat', mass: 1.3, hp: 122, speed: 3.5, dmg: 1.06, cd: 5.5, power: 'Ground Pound', ult: 'Faultline', style: 'Slow, tough, brutal', color: '#5fe39a' },
   frost: { name: 'Himani', mass: 0.95, hp: 107, speed: 4.2, dmg: 1.015, cd: 4.9, power: 'Ice Spikes', ult: 'Absolute Zero', style: 'Keeps you at arm’s length', color: '#c4ecff' },
   ronin: { name: 'Ranveer', mass: 1.05, hp: 114, speed: 4.2, dmg: 1.11, cd: 4.3, power: 'Crescent Wave', ult: 'One Cut', style: 'Calm, precise, deadly', color: '#ff3347' },
-  reaver: { name: 'Kaal', mass: 1.08, hp: 113, speed: 4, dmg: 1.065, cd: 5.3, power: 'Grave Hook', ult: 'Dragged Under', style: 'Drags you to him', color: '#d3e83a' },
-  hex: { name: 'Mayavi', mass: 0.95, hp: 98, speed: 4.4, dmg: 1.01, cd: 5.1, power: 'Dead Hands', ult: 'Nightmare', style: 'Never lets you stand still', color: '#ff4fae' },
+  reaver: { name: 'Kaal', mass: 1.08, hp: 115, speed: 4, dmg: 1.085, cd: 5.3, power: 'Grave Hook', ult: 'Dragged Under', style: 'Drags you to him', color: '#d3e83a' },
+  hex: { name: 'Mayavi', mass: 0.95, hp: 100, speed: 4.4, dmg: 1.03, cd: 5.1, power: 'Dead Hands', ult: 'Nightmare', style: 'Never lets you stand still', color: '#ff4fae' },
   msa: { name: 'MSA', mass: 1, hp: 111, speed: 4.3, dmg: 1.08, cd: 4, power: 'Seeker Drone', ult: 'System Override', style: 'Clever, calm, one step ahead', color: '#ffc23a' },
-  doll: { name: 'Gudiya', mass: 0.88, hp: 89, speed: 4.5, dmg: 0.91, cd: 5.6, power: 'Broken Crawl', ult: 'Playtime', style: 'Smiles. Never blinks.', color: '#f3dfc0' },
-  baba: { name: 'Baba', mass: 1.02, hp: 128, speed: 4.1, dmg: 1.2, cd: 4, power: 'Cyclone Palm', ult: 'Sky Palm', style: 'Peaceful, until he isn’t', color: '#6f8cff' },
+  doll: { name: 'Gudiya', mass: 0.88, hp: 92, speed: 4.5, dmg: 0.91, cd: 5.6, power: 'Broken Crawl', ult: 'Playtime', style: 'Smiles. Never blinks.', color: '#f3dfc0' },
+  baba: { name: 'Baba', mass: 1.02, hp: 122, speed: 4.1, dmg: 1.14, cd: 4, power: 'Cyclone Palm', ult: 'Sky Palm', style: 'Peaceful, until he isn’t', color: '#6f8cff' },
 };
 
 // at: when it connects. act: how long it stays dangerous. cancel: earliest moment the next hit of a chain can start.
